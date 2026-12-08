@@ -18,7 +18,7 @@
 //
 // 📋 การเข้า (ต่อระบบ ต่อฝั่ง, Z ขึ้น = สัญญาณ SELL / Z ลง = BUY)
 //  • ระดับ: T4 Z > 3.5 (Lot 0.04) / T3 > 3.0 (0.03) / T2 > 2.5 + แท่งลอย > 1.8 (0.02) — ใช้ระดับลึกสุดที่ไปถึงระหว่างเฝ้า
-//  • เข้าโซน → เฝ้า: เคยเห็นความเร็วบวก (Z กำลังพุ่ง) แล้วความเร็วตัดลง ≤ 0 พร้อมความเร่ง ≤ 0 → วางชุด Stop
+//  • เข้าโซน → เฝ้า: ความเร็วสูงสุดระหว่างเฝ้า ≥ 0.05 Z/วิ (พุ่งจริง) แล้วความเร็วตัดลง ≤ −0.01 พร้อมความเร่ง ≤ 0 → วางชุด Stop (v15.02)
 //  • ยกเลิกการเฝ้า: ขึ้นแท่งใหม่ / T2 แล้ว Z กลับถึง 0 / ติดตัวกรอง (ฝั่งนั้นของระบบนั้นหยุดจนจบแท่ง)
 //  • ตรวจเฉพาะตอนมี tick (ไม้จริงกับ Tick Replay ตรงกัน) — ไม่วางหลังเวลาปิดแท่งของสัญญาณ
 //  • ชุด Stop: สวน = Sell Stop ที่ Bid − 1,000 / ตาม = Buy Stop ที่ Ask + 1,000 (สัญญาณ SELL, BUY กลับทิศ) อายุ 15 นาที
@@ -39,7 +39,7 @@
 // 🧪 Tick Replay: เล่นซ้ำ tick จริงด้วยกติกาเดียวกับ EA → มาร์ก + สรุป + CSV ไม้ / ชุด (MQL5/Files)
 //
 #property copyright   "Commander's Quant System"
-#property version     "15.01"
+#property version     "15.02"
 #property description "Z_reg / Z_SMA เข้าโซน + ความเร็ว Z ถึง 0 → Stop สวน + ตาม สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
@@ -64,6 +64,8 @@ input bool            InpFloatFilter       = true;       // T2 ต้องเ�
 input double          InpFloatMin          = 1.80;       // T2 ทำงานเมื่อแท่งลอย Z_float > ค่านี้ (หน่วย SD20)
 input int             InpVelWin_Sec        = 8;          // ความเร็ว / ความเร่ง Z: ฟิตกำลังสองย้อนหลังกี่วินาที (3-60)
 input int             InpVelMinSec         = 3;          // ต้องมีตัวอย่าง Z อย่างน้อยกี่วินาทีในแท่งนี้ก่อนตัดสิน
+input double          InpVelPeakMin        = 0.05;       // ความเร็วสูงสุดระหว่างเฝ้าต้องถึงกี่ Z/วิ ถึงนับว่าพุ่งจริง (0 = แค่เคยบวก)
+input double          InpVelEps            = 0.01;       // ระยะกันสั่น: ความเร็วต้องตัดลงถึง −ค่านี้ Z/วิ ถึงวาง (0 = ≤ 0)
 
 input group "=== 2. ออเดอร์ ==="
 input double          InpLot               = 0.01;       // Lot ฐาน (T2 = ฐาน + step = 0.02)
@@ -160,7 +162,8 @@ struct WatchState {
    bool   active;
    int    tier;       // ระดับลึกสุดที่ไปถึงระหว่างเฝ้า (2-4) → Lot (Z หลุดเกณฑ์ได้ ไม่ลดระดับ)
    double ext;        // Z สุดขั้วระหว่างเฝ้า
-   bool   rising;     // เคยเห็นความเร็วบวก (Z กำลังพุ่ง) ระหว่างเฝ้า
+   bool   rising;     // พุ่งจริงแล้ว: ความเร็วสูงสุดระหว่างเฝ้า ≥ InpVelPeakMin
+   double vmax;       // ความเร็วสูงสุดระหว่างเฝ้า (Z / วินาที)
    long   started;    // เวลา (msc) ที่เริ่มเฝ้า
    double z, v, a;    // Z / ความเร็ว / ความเร่ง ล่าสุด
    bool   vok;        // คำนวณความเร็วได้แล้ว
@@ -645,7 +648,7 @@ double TierLot(int tier) { return NormalizeLot(InpLot + (MathMax(1, tier) - 1) *
 string StageTag(int tier) { return "T" + IntegerToString(tier); }
 
 void WatchReset(WatchState &w) {
-   w.active = false; w.tier = 0; w.ext = 0.0; w.rising = false; w.started = 0;
+   w.active = false; w.tier = 0; w.ext = 0.0; w.rising = false; w.vmax = 0.0; w.started = 0;
    w.z = 0.0; w.v = 0.0; w.a = 0.0; w.vok = false;
 }
 
@@ -693,7 +696,7 @@ bool VelCalc(const VelState &v, double &vel, double &acc) {
 }
 
 // อัปเดตการเฝ้าของ 1 ระบบ 1 ฝั่ง ด้วย tick (dir −1 = SELL / +1 = BUY, z = Z ของระบบ, zf = Z_float ทิศฝั่งนี้)
-//   → true = ถึงจุดวางชุด: เคยเห็นความเร็วบวก แล้วความเร็วตัดลง ≤ 0 พร้อมความเร่ง ≤ 0
+//   → true = ถึงจุดวางชุด: ความเร็วสูงสุดระหว่างเฝ้า ≥ InpVelPeakMin แล้วความเร็ว ≤ −InpVelEps พร้อมความเร่ง ≤ 0
 bool WatchUpdate(WatchState &w, int dir, double z, double zf, bool vok, double vel, double acc, long msc) {
    double zd = (dir == -1) ? z : -z;
    int    tier = TierOfZ(zd, zf);
@@ -711,7 +714,9 @@ bool WatchUpdate(WatchState &w, int dir, double z, double zf, bool vok, double v
    w.v   = vok ? ((dir == -1) ? vel : -vel) : 0.0;
    w.a   = vok ? ((dir == -1) ? acc : -acc) : 0.0;
    if(!vok) return false;
-   if(w.v > 0.0) { w.rising = true; return false; }
+   if(w.v > w.vmax) w.vmax = w.v;
+   w.rising = (w.vmax > 0.0 && w.vmax >= InpVelPeakMin);   // A) พุ่งจริง: ความเร็วสูงสุดถึงเกณฑ์
+   if(w.v > -InpVelEps) return false;                      // B) ระยะกันสั่น: ยังไม่ตัดลงพ้น −InpVelEps
    return w.rising && w.a <= 0.0;
 }
 
@@ -1736,7 +1741,7 @@ struct RTrade {
    int      stage;         // ระดับที่ยิง (2-4)
    double   lot;
    double   p_in, sl, sl0, tp;
-   double   z_sig, ext, v_sig, a_sig;   // Z / Z สุดขั้ว / ความเร็ว / ความเร่ง ของระบบตอนสัญญาณ (ทิศกระชาก)
+   double   z_sig, ext, v_sig, a_sig, v_peak;   // Z / Z สุดขั้ว / ความเร็ว / ความเร่ง / ความเร็วสูงสุดระหว่างเฝ้า (ทิศกระชาก)
    double   z_float;       // แท่งลอยตัว (+ = ทิศของการกระชาก)
    double   mfe, mae;      // กำไรสูงสุด / ติดลบสูงสุดระหว่างถือ (ราคา)
    long     mfe_msc;
@@ -1885,7 +1890,7 @@ int ReplayAddLeg(int sys, int sig_dir, int kind, int stage, long msc, double ord
    g_rt[i].msc_sig = msc; g_rt[i].p_order = order_px; g_rt[i].exp_msc = exp_msc; g_rt[i].msc_in = 0;
    g_rt[i].dir = dir; g_rt[i].stage = stage; g_rt[i].lot = TierLot(stage);
    g_rt[i].p_in = 0.0; g_rt[i].sl = sl; g_rt[i].sl0 = sl; g_rt[i].tp = tp;
-   g_rt[i].z_sig = w.z; g_rt[i].ext = w.ext; g_rt[i].v_sig = w.v; g_rt[i].a_sig = w.a;
+   g_rt[i].z_sig = w.z; g_rt[i].ext = w.ext; g_rt[i].v_sig = w.v; g_rt[i].a_sig = w.a; g_rt[i].v_peak = w.vmax;
    g_rt[i].z_float = ZFloat(sig_dir, g_rp_fz);
    g_rt[i].mfe = 0.0; g_rt[i].mae = 0.0; g_rt[i].mfe_msc = 0; g_rt[i].lock = 0.0; g_rt[i].lock_on_msc = 0; g_rt[i].bar_seq = 0;
    int side = (sig_dir == -1) ? 0 : 1;
@@ -2200,7 +2205,8 @@ void DrawReplayTrade(int i) {
                                  DoubleToString(g_rt[i].p_in, _Digits), TimeToString(t_in, TIME_DATE|TIME_SECONDS), BarMinText(t_in),
                                  DoubleToString(g_rt[i].sl0, _Digits), DoubleToString(g_rt[i].tp, _Digits));
    tipText += StringFormat("\nสัญญาณ %s | %s Z %+.2f (สุดขั้ว %+.2f) | ความเร็ว %+.3f Z/วิ | ความเร่ง %+.3f Z/วิ² | ไม้ที่ %d ของแท่ง",
-                           TimeToString(t_sig, TIME_DATE|TIME_SECONDS), SysTag(g_rt[i].sys), g_rt[i].z_sig, g_rt[i].ext, g_rt[i].v_sig, g_rt[i].a_sig, g_rt[i].bar_seq);
+                           TimeToString(t_sig, TIME_DATE|TIME_SECONDS), SysTag(g_rt[i].sys), g_rt[i].z_sig, g_rt[i].ext, g_rt[i].v_sig, g_rt[i].a_sig, g_rt[i].bar_seq)
+              + StringFormat(" | ความเร็วสูงสุดระหว่างเฝ้า %+.3f Z/วิ", g_rt[i].v_peak);
    if(!open)
       tipText += StringFormat("\nออก %s @ %s (%s) | %+.0f จุด | $%+.2f | ถือ %d วินาที",
                               ReplayReasonName(r), DoubleToString(g_rt[i].p_out, _Digits),
@@ -2368,7 +2374,7 @@ void ReplayWriteCSV(int done) {
    int h = FileOpen(fn, FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(h == INVALID_HANDLE) { PrintFormat("⚠️ เขียนไฟล์ %s ไม่สำเร็จ (error %d)", fn, GetLastError()); return; }
    FileWriteString(h, "set_id,system,order_kind,signal_time,signal_side,order_price,time_in,side,tier,bar_seq,lot,price_in,sl_init,sl_init_pts,tp_price," +
-                      "z_signal,z_ext,v_signal,a_signal,z_float,spd_any_t2_sec,spd_any_t3_sec,spd_any_t4_sec,spd_any_from_open,spd_any_rate_t2," +
+                      "z_signal,z_ext,v_signal,a_signal,v_peak,z_float,spd_any_t2_sec,spd_any_t3_sec,spd_any_t4_sec,spd_any_from_open,spd_any_rate_t2," +
                       "zreg_bar_open,zreg_bar_high,zreg_bar_low,zsma_bar_open,zsma_bar_high,zsma_bar_low," +
                       "time_out,exit,hold_sec,pnl_pts,usd,profit_min_pts,profit_max_pts,profit_avg_pts,profit_max_sec,trail_on_sec,trail_lock_pts\r\n");
    for(int i = 0; i < ArraySize(g_rt); i++) {
@@ -2380,7 +2386,7 @@ void ReplayWriteCSV(int done) {
                          TimeToString((datetime)(g_rt[i].msc_in / 1000), TIME_DATE|TIME_SECONDS), (g_rt[i].dir == -1 ? "SELL" : "BUY"),
                          g_rt[i].stage, g_rt[i].bar_seq, g_rt[i].lot, DoubleToString(g_rt[i].p_in, _Digits), DoubleToString(g_rt[i].sl0, _Digits),
                          PriceToPts(MathAbs(g_rt[i].sl0 - g_rt[i].p_in)), (g_rt[i].tp > 0.0 ? DoubleToString(g_rt[i].tp, _Digits) : ""));
-      ln += StringFormat("%.3f,%.3f,%.4f,%.4f,%.3f,", g_rt[i].z_sig, g_rt[i].ext, g_rt[i].v_sig, g_rt[i].a_sig, g_rt[i].z_float);
+      ln += StringFormat("%.3f,%.3f,%.4f,%.4f,%.4f,%.3f,", g_rt[i].z_sig, g_rt[i].ext, g_rt[i].v_sig, g_rt[i].a_sig, g_rt[i].v_peak, g_rt[i].z_float);
       ln += CsvSpeedAny(g_rt[i].ss_ok, g_rt[i].ss.sp);
       ln += StringFormat("%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,", g_rt[i].zb[0], g_rt[i].zb[1], g_rt[i].zb[2], g_rt[i].zb[3], g_rt[i].zb[4], g_rt[i].zb[5]);
       ln += StringFormat("%s,%s,%d,%.0f,%.2f,%.0f,%.0f,%.0f,%d,%s,%s\r\n",
@@ -2412,7 +2418,7 @@ void ReplayWriteSetsCSV(int done) {
    string fn = ReplaySetsCSVName();
    int h = FileOpen(fn, FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(h == INVALID_HANDLE) { PrintFormat("⚠️ เขียนไฟล์ %s ไม่สำเร็จ (error %d)", fn, GetLastError()); return; }
-   FileWriteString(h, "set_id,system,signal_time,signal_side,tier,lot,z_signal,z_ext,v_signal,a_signal,z_float,spd_any_t2_sec," +
+   FileWriteString(h, "set_id,system,signal_time,signal_side,tier,lot,z_signal,z_ext,v_signal,a_signal,v_peak,z_float,spd_any_t2_sec," +
                       "counter_price,trend_price,filled," +
                       "counter_filled,counter_time_in,counter_price_in,counter_exit,counter_pnl_pts,counter_usd," +
                       "trend_filled,trend_time_in,trend_price_in,trend_exit,trend_pnl_pts,trend_usd,set_usd\r\n");
@@ -2421,10 +2427,10 @@ void ReplayWriteSetsCSV(int done) {
       int r = SetResult(i);
       if(r == 0) continue;
       int c = i, f = i + 1;
-      string ln = StringFormat("%d,%s,%s,%s,%d,%.2f,%.3f,%.3f,%.4f,%.4f,%.3f,%s,",
+      string ln = StringFormat("%d,%s,%s,%s,%d,%.2f,%.3f,%.3f,%.4f,%.4f,%.4f,%.3f,%s,",
                                g_rt[c].set_id, SysTag(g_rt[c].sys), TimeToString((datetime)(g_rt[c].msc_sig / 1000), TIME_DATE|TIME_SECONDS),
                                (g_rt[c].sig_dir == -1 ? "UP" : "DOWN"), g_rt[c].stage, g_rt[c].lot, g_rt[c].z_sig, g_rt[c].ext,
-                               g_rt[c].v_sig, g_rt[c].a_sig, g_rt[c].z_float,
+                               g_rt[c].v_sig, g_rt[c].a_sig, g_rt[c].v_peak, g_rt[c].z_float,
                                CsvNum(g_rt[c].ss_ok && g_rt[c].ss.sp.sec[0] >= 0, g_rt[c].ss.sp.sec[0], 0));
       ln += StringFormat("%s,%s,%s,", DoubleToString(g_rt[c].p_order, _Digits), DoubleToString(g_rt[f].p_order, _Digits), SetResultCode(r));
       ln += CsvLeg(c) + CsvLeg(f) + DoubleToString(g_rt[c].usd + g_rt[f].usd, 2) + "\r\n";
@@ -2666,9 +2672,9 @@ string WatchLine(int sys, int sd) {
    WatchState w;
    w = g_w[wi];
    if(w.active)
-      return StringFormat("👀 เฝ้า %s (Z %+.2f สุดขั้ว %+.2f) | ความเร็ว %s | ความเร่ง %s%s → วางเมื่อความเร็ว ≤ 0 และความเร่ง ≤ 0",
+      return StringFormat("👀 เฝ้า %s (Z %+.2f สุดขั้ว %+.2f) | ความเร็ว %s | ความเร่ง %s%s → วางเมื่อความเร็ว ≤ −%.3f และความเร่ง ≤ 0",
                           StageTag(w.tier), w.z, w.ext, (w.vok ? StringFormat("%+.3f Z/วิ", w.v) : "รอตัวอย่าง"),
-                          (w.vok ? StringFormat("%+.3f Z/วิ²", w.a) : "-"), (w.rising ? " (เคยพุ่งแล้ว)" : " (รอเห็นพุ่ง)"));
+                          (w.vok ? StringFormat("%+.3f Z/วิ²", w.a) : "-"), (w.rising ? StringFormat(" (พุ่งสูงสุด %+.3f ✓)", w.vmax) : StringFormat(" (พุ่งสูงสุด %+.3f < %.3f)", w.vmax, InpVelPeakMin)), InpVelEps);
    double zf = ZFloat(dir, g_bar0_fz);
    string t2 = !g_en[2] ? "T2 ปิด" : ((InpFloatFilter && zf <= InpFloatMin) ? StringFormat("T2 ปิด (ลอย %+.2f)", zf) : StringFormat("T2 > %s%.1f", sg, InpT2_Z));
    return StringFormat("รอ %s / %s / %s", t2, (g_en[3] ? StringFormat("T3 > %s%.1f", sg, InpT3_Z) : "T3 ปิด"), (g_en[4] ? StringFormat("T4 > %s%.1f", sg, InpT4_Z) : "T4 ปิด"));
@@ -2733,9 +2739,9 @@ void UpdateDashboard(int ts, datetime now) {
    }
    string news_str = NextNewsText(now);
 
-   string msg = StringFormat("=== 📊 7-Lines Counter EA v15.01 (%s REG | %s SMA | %s T2 ลอย>%.2f Z>%.1f | %s T3 >%.1f | %s T4 >%.1f | ความเร็วฟิต %d วิ | Stop ±%.0f อายุ %d นาที | SL ราคา Stop อีกฝั่ง | โล่ %.0f→ห่าง %.0f ทุก %.0f สูงสุด +%.0f | TP %.0f%s) ===\n",
+   string msg = StringFormat("=== 📊 7-Lines Counter EA v15.02 (%s REG | %s SMA | %s T2 ลอย>%.2f Z>%.1f | %s T3 >%.1f | %s T4 >%.1f | ความเร็วฟิต %d วิ พุ่ง≥%.3f ตัดลง≤−%.3f | Stop ±%.0f อายุ %d นาที | SL ราคา Stop อีกฝั่ง | โล่ %.0f→ห่าง %.0f ทุก %.0f สูงสุด +%.0f | TP %.0f%s) ===\n",
                              (g_en[5] ? "✅" : "⛔"), (g_en[6] ? "✅" : "⛔"), (g_en[2] ? "✅" : "⛔"), InpFloatMin, InpT2_Z, (g_en[3] ? "✅" : "⛔"), InpT3_Z,
-                             (g_en[4] ? "✅" : "⛔"), InpT4_Z, InpVelWin_Sec, InpStopDist_Pts, InpStopExpire_Min,
+                             (g_en[4] ? "✅" : "⛔"), InpT4_Z, InpVelWin_Sec, InpVelPeakMin, InpVelEps, InpStopDist_Pts, InpStopExpire_Min,
                              InpTrailStart_Pts, InpTrailDist_Pts, InpTrailStep_Pts, InpTrailMaxLock_Pts, InpTP_Pts, (g_en[7] ? " | 1 ชุด/แท่ง" : ""));
    msg += StringFormat("Z (%s, %d) : %s\n", EnumToString(InpZ_Timeframe), InpZ_Period, z_str);
    msg += "ความเร็ว / ความเร่ง (Z/วิ, Z/วิ²) : " + vel_str + "\n";
@@ -3156,7 +3162,7 @@ int OnInit() {
    if(InpBarZBars < 1 || InpBarZBars > 20000) { Print("❌ InpBarZBars ต้องอยู่ระหว่าง 1-20000"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpReplayDays < 1 || InpReplayDays > 60) { Print("❌ InpReplayDays ต้องอยู่ระหว่าง 1-60"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpT2_Z <= 0.0 || InpT3_Z < InpT2_Z || InpT4_Z < InpT3_Z || InpTierLotStep < 0.0 || InpSpeedFromZ < 0.0 ||
-      InpVelWin_Sec < 3 || InpVelWin_Sec > VEL_CAP || InpVelMinSec < 1) {
+      InpVelWin_Sec < 3 || InpVelWin_Sec > VEL_CAP || InpVelMinSec < 1 || InpVelPeakMin < 0.0 || InpVelEps < 0.0) {
       Print("❌ ค่า Z ระดับวิกฤต (ต้อง T2 ≤ T3 ≤ T4) / หน้าต่างความเร็ว (3-64 วิ) / Lot ต่อระดับ / จุดเริ่มจับความเร็ว Z ไม่ถูกต้อง");
       return(INIT_PARAMETERS_INCORRECT);
    }
