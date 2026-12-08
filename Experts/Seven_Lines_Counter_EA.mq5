@@ -1,137 +1,85 @@
 ﻿//+------------------------------------------------------------------+
 //|                                       Seven_Lines_Counter_EA.mq5 |
-//|      Fast Mean-Reversion Z-Score EA for XAUUSD (Indicator v8.82)  |
+//|      Z-Score Velocity Stop EA for XAUUSD (v15)                   |
 //+------------------------------------------------------------------+
 //
-// 🎯 นิยามระบบ (v14)
-//  ค่า Z ที่สุดขั้วเกินจริงมักถูกดีดกลับ → 3 ชุดระบบอิสระ: T2-T4 (Stop 2 ขา) / T5 (Market สวนตอนแท่งใหม่) / S2 (สวนที่ไส้)
-//  ชุดต่างกันเปิดซ้อนกันได้ แต่ห้ามซ้อนในชุดเดียวกัน (ชุดเดิมยังไม่จบ = ชุดนั้นไม่หาสัญญาณใหม่)
-//  (ประวัติการเปลี่ยนแปลงทุกเวอร์ชันอยู่ใน README.md)
+// 🎯 นิยามระบบ (v15.00 — รื้อใหม่) ประวัติทุกเวอร์ชันอยู่ใน README.md
+//  2 ระบบแยกกัน ใช้รูปแบบ T2-T4 เดียวกัน: REG (ใช้ Z_reg อย่างเดียว) / SMA (ใช้ Z_SMA อย่างเดียว)
+//  Z เข้าโซน → ดูความเร็ว / ความเร่งของ Z → Z หยุดพุ่ง (ความเร็วตัดลงถึง 0 + ความเร่ง ≤ 0) → วาง Stop สวน + ตาม
 //
-// 📐 Z-Score (TF ของ Z, 20 แท่ง, รวมแท่งปัจจุบันที่ราคา Bid)
+// 📐 Z-Score (TF ของ Z, 20 แท่ง, รวมแท่งปัจจุบันที่ราคา Bid) — คำนวณใหม่ทุก tick (แคชแท่งที่ปิดแล้ว)
 //  • Z_reg = (ราคา − เส้นถดถอยเชิงเส้น) / max(StdDev รอบเส้นถดถอย, 0.5 × StdDev ของส่วนต่างราคาต่อแท่ง)
 //  • Z_SMA = (ราคา − SMA20) / StdDev20
+//  • Z_float = (ราคาเปิดแท่ง − SMA ตอนเปิดแท่ง) ÷ SD20 (แท่งลอยตัว, ใช้กรอง T2)
 //
-// 📋 ชุด T2-T4 — ตรวจ T4 → T3 → T2, เกณฑ์เดียวกันทั้ง SELL (+Z) / BUY (−Z), เปิด/ปิดแต่ละระดับด้วยปุ่มบนกราฟ
-//  • T4: Z_reg หรือ Z_SMA ตัวใดตัวหนึ่ง > 3.5 + ไม่มียอดราคาใหม่ 2 วิ (Lot 0.04)
-//  • T3: Z ตัวใดตัวหนึ่ง > 3.0 + ไม่มียอดราคาใหม่ 2 วิ (Lot 0.03)
-//  • T2: แท่งลอย Z_float > 1.8 + Z ตัวใดตัวหนึ่ง > 2.5 + ไม่มียอดราคาใหม่ 5 วิ (Lot 0.02) (v14.80)
-//    Z_float = (ราคาเปิดแท่ง − SMA ตอนเปิดแท่ง) ÷ SD20 | ระดับที่ปิดอยู่ = ข้ามไปตรวจระดับถัดลงมา
-//  • ยอดราคาใหม่ (v14.80): Bid ทำ High (SELL) / Low (BUY) เกินจุดอ้างอิงล่าสุด ≥ 1,000 จุด → นับเวลาใหม่ + ย้ายจุดอ้างอิง
-//  • ระหว่างจับเวลา Z หลุดเกณฑ์ได้ (ไม่ยกเลิก, ใช้ระดับลึกสุดที่ไปถึง) — ยกเลิกเมื่อขึ้นแท่งใหม่
-//    + การเฝ้าระดับ T2: Z ตัวใดตัวหนึ่งกลับถึง 0 (เส้นกลาง) → ยกเลิกแล้วรอสัญญาณใหม่
-//  • ตัวกรองตอนวาง: เวลาตลาด (ห้ามเข้า 1 ชม.หลังเปิด / 1 ชม.ก่อนปิดสัปดาห์) + สเปรด | ข่าว = แสดงอย่างเดียว ไม่กรอง
-//  • ครบเงื่อนไข → วาง Stop Order 2 ตัว ห่างจากราคาสัญญาณฝั่งละ 1,000 จุด (Lot ตามระดับทั้งคู่, ไม่ใช่ OCO)
-//    - สวนกลับ: สัญญาณ SELL (Z ขึ้น) = Sell Stop ที่ Bid − 1,000, SL = High ของแท่ง ณ ตอนสัญญาณ + 500 (ห่างราคาเข้าไม่เกิน 5,000)
-//    - ตามน้ำ : สัญญาณ SELL = Buy Stop ที่ Ask + 1,000, SL คงที่ 5,000 จุดจากราคาเข้า (v14.80)
-//    - Stop ที่ยังไม่ถูกเกี่ยวหมดอายุ 5 นาที (v14.92) | เข้าช่วงห้ามเข้าก่อนปิดสัปดาห์ → ยกเลิก
+// 🏎️ ความเร็ว / ความเร่งของ Z (สูตร B: ฟิตกำลังสองย้อนหลัง)
+//  • เก็บ Z ของแต่ละระบบเป็นตัวอย่างรายวินาที (ค่าล่าสุดของวินาที, วินาทีที่ไม่มี tick = ค่าเดิม) ล้างเมื่อขึ้นแท่งใหม่
+//  • ฟิต Z(t) ≈ c0 + c1·t + c2·t² บน InpVelWin_Sec วินาทีล่าสุด (t = 0 คือวินาทีปัจจุบัน) → ความเร็ว v = c1, ความเร่ง a = 2·c2
 //
-// 📋 ชุด T5 (v14.80): ระหว่างแท่ง Z ตัวใดตัวหนึ่งเคยแตะ > 4.0 (ไม่นับเวลา) → เปิดแท่งใหม่ Market สวนกลับทันที
-//    Lot 0.05, SL คงที่ 5,000 | ไม่ต่อคิวชุดอื่น, ถือได้ทีละ 1 ไม้ | ติดตัวกรองลองใหม่ได้ 60 วิแรกของแท่ง | แตะทั้ง 2 ฝั่ง = ใช้ฝั่งล่าสุด
+// 📋 การเข้า (ต่อระบบ ต่อฝั่ง, Z ขึ้น = สัญญาณ SELL / Z ลง = BUY)
+//  • ระดับ: T4 Z > 3.5 (Lot 0.04) / T3 > 3.0 (0.03) / T2 > 2.5 + แท่งลอย > 1.8 (0.02) — ใช้ระดับลึกสุดที่ไปถึงระหว่างเฝ้า
+//  • เข้าโซน → เฝ้า: เคยเห็นความเร็วบวก (Z กำลังพุ่ง) แล้วความเร็วตัดลง ≤ 0 พร้อมความเร่ง ≤ 0 → วางชุด Stop
+//  • ยกเลิกการเฝ้า: ขึ้นแท่งใหม่ / T2 แล้ว Z กลับถึง 0 / ติดตัวกรอง (ฝั่งนั้นของระบบนั้นหยุดจนจบแท่ง)
+//  • ตรวจเฉพาะตอนมี tick (ไม้จริงกับ Tick Replay ตรงกัน) — ไม่วางหลังเวลาปิดแท่งของสัญญาณ
+//  • ชุด Stop: สวน = Sell Stop ที่ Bid − 1,000 / ตาม = Buy Stop ที่ Ask + 1,000 (สัญญาณ SELL, BUY กลับทิศ) อายุ 15 นาที
+//  • วางได้ทีละชุด (ใช้ร่วมกันทั้ง 2 ระบบ): ชุดใหม่เมื่อชุดเดิมจบหมด (ไม่มี Stop รอ / ไม้ถือ) | ปุ่ม "1/แท่ง" = แท่งละ 1 ชุด
 //
-// 📋 ชุด S2 (v14.80, จาก Z3 EA): แท่งปิดล่าสุด Z ตัวใดตัวหนึ่งที่ High > 2.5 → ราคาเข้าไส้บน [max(Open, Close), High] = สแตนบาย
-//    → Bid ไม่ทำ High ใหม่ของแท่งปัจจุบัน 10 วิ + High แท่งปัจจุบัน < High แท่งปิดล่าสุด → SELL Market (BUY กลับทิศ)
-//    SL = High แท่งปัจจุบัน + สเปรด (ต่ำสุด 500, เกิน 3,000 = ยกเลิก) | TP = 2 × ระยะ SL | ออกด้วย TP / SL เท่านั้น (v14.90)
-//    ราคาขึ้นเกิน High แท่งปิดล่าสุด = ยกเลิกทั้งแท่ง | ครั้งเดียวต่อแท่ง, ทีละ 1 ไม้, Lot 0.02
+// 📋 ทางออก (ทุกขา)
+//  • SL = ราคา Stop ของอีกฝั่ง (ราคาวิ่งไปเกี่ยวอีกฝั่ง = ขาเดิมชน SL พอดี)
+//  • กำไรสูงสุด 1,500 → ยกเลิก Stop อีกฝั่ง + โล่ไล่จี้ห่าง 1,000 (ล็อก +500) ขยับทุกกำไรสูงสุดเพิ่ม 500 จนล็อกได้สูงสุด +3,000
+//  • TP 10,000 ที่โบรก | ไม่มีตัดจบตามเวลา | ปิดทุกไม้ 30 นาทีก่อนตลาดปิดสัปดาห์
+//  • ตัวกรองตอนวาง: เวลาตลาด (ห้ามเข้า 1 ชม.หลังเปิด / 1 ชม.ก่อนปิดสัปดาห์) + สเปรด | ข่าว = แสดงอย่างเดียว
 //
-// 📋 ทางออกชุด T2-T4 / T5 (ไม่มี TP)
-//  • ตัดจบที่ราคาปิดของแท่งที่ 2 หลังแท่งที่ออเดอร์ถูกเกี่ยว (= tick แรกของแท่งถัดไป)
-//  • เกราะกำไร 3 ขั้น: กำไรสูงสุด 5,000 → SL ทุน +1,500 / 10,000 → +5,000 / 20,000 → +10,000 (ขยับทางเดียว)
-//  • T2-T4 ขาสวนถูกเกี่ยวก่อน → ขาตามถูกเกี่ยวทีหลัง (v14.92) = เทรนด์ตามน้ำ: ขาสวนที่ยังถือปิดทันที,
-//    ขาตาม SL → ราคาเปิดแท่งสัญญาณ (ผิดฝั่ง → ราคาเปิดแท่งก่อนหน้า → ราคา Stop ของขาสวน) + เข้าโหมดวิ่งยาวทันที
-//  • T2-T4 ขาตามถูกเกี่ยวก่อน → ขาสวนถูกเกี่ยวทีหลัง: ขาตามที่ยังถือปิดทันที, ขาสวน SL = ราคา Stop ของขาตาม + เกราะ 3 ขั้น + ตัดจบ 2 แท่ง
-//    (นับตามลำดับการเกี่ยว ไม่ว่าขาแรกจะยังถือหรือปิดไปแล้ว)
-//  • โหมดวิ่งยาว (T2-T4 ที่เกี่ยวฝั่งเดียว + T5 + ขาตามข้างบน) — ไม่ใช้เกราะ 3 ขั้นเลย (v14.92):
-//    ขาเดี่ยว / T5 เข้าโหมดเมื่อกำไรสูงสุดถึง 5,000 (ลบ Stop อีกฝั่งที่รอ) → ตัดจบ 4 แท่ง + กำไรสูงสุดถึง 10,000 → ไล่จี้ SL ห่างราคา 8,000
-//  • ปิดทุกไม้ 30 นาทีก่อนตลาดปิดสัปดาห์
+// ⏱️ ความถี่การทำงาน
+//  • ทุก tick: Z สด → ตัวอย่างความเร็ว → เฝ้า / วางชุด → จัดการไม้ (ไล่จี้ / ยกเลิก Stop อีกฝั่ง)
+//  • ทุก 200 ms (Timer): จัดการไม้ + ลบ Stop หมดอายุ + ปิดก่อนตลาดปิดสัปดาห์ (แม้ไม่มี tick)
+//  • ทุก 1 วินาที: งานแสดงผล (Dashboard / ป้าย / Tick Replay ≤ 150 ms) — ช่วงร้อน (กำลังเฝ้า) ข้ามงานหนัก
+//  • ป้ายความเร็วบนแท่ง (เร็ว): วินาทีที่ Z ตัวที่สูงกว่าใช้จากตัดขึ้นผ่าน 1.5 ถึง 2.5 / 3.0 / 3.5 (แสดงผลอย่างเดียว)
 //
-// 🔘 1 ชุด/แท่ง (v14.91, เปิดปิดได้ด้วย InpOneSetPerBar / ปุ่ม "1/แท่ง"): ชุด T2-T4 วางได้ 1 ครั้งต่อแท่ง (นับตอนวางชุด)
-//    T5 (เปิดตอนแท่งใหม่) และ S2 (ครั้งเดียวต่อแท่ง) เป็น 1 ครั้ง/แท่งอยู่แล้วโดยการออกแบบ
-//
-// ⏱️ ค่าชี้วัดการกระชาก (บันทึก / แสดงผลอย่างเดียว ไม่มีผลกับการเทรด)
-//  • เร็ว: จากครั้งล่าสุดที่ Z ตัวใดตัวหนึ่งตัดขึ้นผ่าน 1.5 ในแท่ง → ถึง 2.5 / 3.0 / 3.5 (วินาที, * = นับจากเวลาเปิดแท่ง) + อัตรา Z/วิ
-//  • K2: จำนวนครั้งที่ทำยอดใหม่ของแท่ง ภายใน 60 วิก่อนยอดล่าสุด
-//  • แท่งสด = เวลาจริงจาก tick ที่ EA เห็น, แท่งย้อนหลัง = จาก tick ของ Tick Replay
-//  • ป้ายบนแท่ง 2 แถว + จัดตำแหน่งไม่ให้ซ้อน (ไม่มีที่ = ซ่อน) | ชี้เมาส์ที่แท่ง = กล่องรายละเอียดมุมซ้ายล่าง (Z เปิด / สูง / ต่ำ / ปิด)
-//
-// 🧪 Tick Replay (บนกราฟ, ไม่ใช่ Strategy Tester)
-//  • เล่นซ้ำ tick จริงย้อนหลังด้วยกติกาเดียวกับ EA → มาร์กบนกราฟ + สรุปบน Dashboard
-//  • CSV ไม้ (7LCEA_Replay_<symbol>.csv) + CSV ชุด (7LCEA_Sets_<symbol>.csv): ค่าตอนสัญญาณ (Z, Z_float, เร็ว, K2) + ผล + ระยะกำไรระหว่างถือ
-//  (เส้นบริบท VWAP / Keltner / TF ใหญ่ / วันก่อน / EMA ยาว แยกไปอยู่ใน Indicators/Seven_Lines_Context_Ind.mq5)
-//
-// ⚡ การประหยัด CPU
-//  • Z: แคชผลรวมของแท่งที่ปิดแล้ว คำนวณใหม่เฉพาะตอนขึ้นแท่งใหม่ (ต่อ Tick ไม่กี่บรรทัดคณิต)
-//  • งานเทรด (เกราะ / ตัดจบ / หมดอายุ / ยิง) ทำต่อ Tick + Timer 200 ms ก่อนงานแสดงผลเสมอ
-//    เวลา = เวลา tick ล่าสุด + เวลาที่ผ่านไปตามนาฬิกาในเครื่อง (แม่นแม้ tick ห่าง)
-//  • งานแสดงผลทุก 1 วินาที — ช่วงร้อน (กำลังเฝ้าสัญญาณ) ข้าม Replay / จัดป้าย / กล่องรายละเอียด / ข่าว
-//  • Tick Replay เล่นได้ไม่เกิน 150 ms ต่อรอบ (ที่เหลือเล่นรอบถัดไป)
-//  • Dashboard เขียนเฉพาะเมื่อข้อความเปลี่ยน, ไม่วาดอะไรใน Tester แบบไม่เปิด Visual
+// 🧪 Tick Replay: เล่นซ้ำ tick จริงด้วยกติกาเดียวกับ EA → มาร์ก + สรุป + CSV ไม้ / ชุด (MQL5/Files)
 //
 #property copyright   "Commander's Quant System"
-#property version     "14.92"
-#property description "สวนกลับค่า Z ผิดปกติ 3 ชุดอิสระ (T2-T4 / T5 / S2) สำหรับ XAUUSD (บัญชี Hedging)"
+#property version     "15.00"
+#property description "Z_reg / Z_SMA เข้าโซน + ความเร็ว Z ถึง 0 → Stop สวน + ตาม สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
 
 //====================================================================
 // 🎛️ INPUT PARAMETERS
 //====================================================================
-input group "=== 1. Z-Score & จุดเข้า (สวนกลับ, เกณฑ์เดียวกันทั้ง SELL / BUY) ==="
+input group "=== 1. Z-Score & ระบบเข้า (เกณฑ์เดียวกันทั้ง SELL / BUY) ==="
 input ENUM_TIMEFRAMES InpZ_Timeframe       = PERIOD_M15; // Timeframe ที่ใช้คำนวณ Z
 input int             InpZ_Period          = 20;         // จำนวนแท่งของ SMA / StdDev
+input double          InpSigmaFloorMult    = 0.50;       // ตัวหาร Z_reg ต้องไม่น้อยกว่า ค่านี้ × StdDev ของการเปลี่ยนแปลงราคาต่อแท่ง
+input bool            InpEnableREG         = true;       // ระบบ REG (ใช้ Z_reg) — สลับได้ด้วยปุ่มบนกราฟ
+input bool            InpEnableSMA         = true;       // ระบบ SMA (ใช้ Z_SMA) — สลับได้ด้วยปุ่มบนกราฟ
 input bool            InpEnableT2          = true;       // เปิดใช้ T2 (ค่าเริ่มต้น — สลับได้ด้วยปุ่มบนกราฟ)
-input bool            InpEnableT3          = true;       // เปิดใช้ T3 (ค่าเริ่มต้น — สลับได้ด้วยปุ่มบนกราฟ)
-input bool            InpEnableT4          = true;       // เปิดใช้ T4 (ค่าเริ่มต้น — สลับได้ด้วยปุ่มบนกราฟ)
-input bool            InpEnableT5          = true;       // เปิดใช้ T5 (ค่าเริ่มต้น — สลับได้ด้วยปุ่มบนกราฟ)
-input bool            InpOneSetPerBar      = true;       // 1 แท่ง (TF ของ Z) วางชุด T2-T4 ได้ 1 ครั้ง (ค่าเริ่มต้น — สลับได้ด้วยปุ่ม "1/แท่ง")
-input double          InpT2_Z              = 2.50;       // T2: Z_reg หรือ Z_SMA ตัวใดตัวหนึ่ง > ค่านี้ (ต้องผ่านแท่งลอยก่อน)
-input int             InpT2_Sec            = 5;          // T2: ยิงเมื่อไม่มียอดราคาใหม่ครบกี่วินาที
-input double          InpT3_Z              = 3.00;       // T3: Z_reg หรือ Z_SMA ตัวใดตัวหนึ่ง > ค่านี้ (ไม่ต้องลอย)
-input int             InpT3_Sec            = 2;          // T3: ยิงเมื่อไม่มียอดราคาใหม่ครบกี่วินาที
-input double          InpT4_Z              = 3.50;       // T4: Z_reg หรือ Z_SMA ตัวใดตัวหนึ่ง > ค่านี้ (ไม่ต้องลอย)
-input int             InpT4_Sec            = 2;          // T4: ยิงเมื่อไม่มียอดราคาใหม่ครบกี่วินาที (0 = ทันที)
-input double          InpT5_Z              = 4.00;       // T5: Z ตัวใดตัวหนึ่งเคยแตะ > ค่านี้ในแท่ง → เปิดแท่งใหม่ Market สวนกลับ (ชุดอิสระ ไม่ต่อคิว)
-input int             InpT5_RetrySec       = 60;         // T5: เปิดแท่งใหม่แล้วติดตัวกรอง → ลองใหม่ได้ภายในกี่วินาทีแรกของแท่ง
-input double          InpT5_SL_Pts         = 5000.0;     // T5: SL คงที่ห่างจากราคาเข้า (จุด)
-input bool            InpFloatFilter       = true;       // T2 ต้องเป็นแท่งลอยตัว: ราคาเปิดแท่งพ้นเส้น SMA ตอนเปิดแท่ง (SELL เหนือ / BUY ใต้)
-input double          InpFloatMin          = 1.80;       // T2 ทำงานเมื่อแท่งลอย Z_float > ค่านี้ (หน่วย SD20, 0 = แค่ราคาเปิดพ้น SMA)
-input double          InpNoNewExt_Pts      = 1000.0;     // T2-T4: Bid ต้องทำยอดใหม่เกินจุดอ้างอิงล่าสุดอย่างน้อยกี่จุด จึงนับเวลาใหม่
-input double          InpSigmaFloorMult    = 0.50;       // ตัวหาร Z ต้องไม่น้อยกว่า ค่านี้ × StdDev ของการเปลี่ยนแปลงราคาต่อแท่ง
-
-input group "=== 1.1 S2 สวนที่ไส้แท่งปิดล่าสุด (จาก Z3 EA, ชุดอิสระ) ==="
-input bool            InpEnableS2          = true;       // เปิดใช้ S2 (ค่าเริ่มต้น — สลับได้ด้วยปุ่มบนกราฟ)
-input double          InpS2_PrevZ          = 2.50;       // S2: แท่งปิดล่าสุด Z ตัวใดตัวหนึ่งที่ High (SELL) / Low (BUY) > ค่านี้
-input int             InpS2_NoNewSec       = 10;         // S2: ไม่มี High (SELL) / Low (BUY) ใหม่ของแท่งปัจจุบันครบกี่วินาที → ยิง
-input double          InpS2_MinSL_Pts      = 500.0;      // S2: SL = High (SELL) / Low (BUY) แท่งปัจจุบัน ± สเปรด — ระยะต่ำสุด (จุด)
-input double          InpS2_MaxSL_Pts      = 3000.0;     // S2: ระยะ SL เกินกี่จุด → ยกเลิกสัญญาณของแท่งนั้น (0 = ไม่จำกัด)
-input double          InpS2_RR             = 2.0;        // S2: TP = กี่เท่าของระยะ SL (ออกด้วย TP / SL เท่านั้น)
-input double          InpS2_Lot            = 0.02;       // S2: Lot
+input bool            InpEnableT3          = true;       // เปิดใช้ T3
+input bool            InpEnableT4          = true;       // เปิดใช้ T4
+input bool            InpOneSetPerBar      = true;       // 1 แท่ง (TF ของ Z) วางชุดได้ 1 ครั้ง (สลับได้ด้วยปุ่ม "1/แท่ง")
+input double          InpT2_Z              = 2.50;       // T2: Z ของระบบ > ค่านี้ (ต้องผ่านแท่งลอยก่อน)
+input double          InpT3_Z              = 3.00;       // T3: Z ของระบบ > ค่านี้
+input double          InpT4_Z              = 3.50;       // T4: Z ของระบบ > ค่านี้
+input bool            InpFloatFilter       = true;       // T2 ต้องเป็นแท่งลอยตัว (Z_float > InpFloatMin)
+input double          InpFloatMin          = 1.80;       // T2 ทำงานเมื่อแท่งลอย Z_float > ค่านี้ (หน่วย SD20)
+input int             InpVelWin_Sec        = 8;          // ความเร็ว / ความเร่ง Z: ฟิตกำลังสองย้อนหลังกี่วินาที (3-60)
+input int             InpVelMinSec         = 3;          // ต้องมีตัวอย่าง Z อย่างน้อยกี่วินาทีในแท่งนี้ก่อนตัดสิน
 
 input group "=== 2. ออเดอร์ ==="
 input double          InpLot               = 0.01;       // Lot ฐาน (T2 = ฐาน + step = 0.02)
-input double          InpTierLotStep       = 0.01;       // Lot เพิ่มต่อระดับ (T2 = ฐาน+step, T3 = +2·step, T4 = +3·step, T5 = +4·step) — S2 ใช้ InpS2_Lot
-input double          InpStopDist_Pts      = 1000.0;     // Stop Order ห่างจากราคาสัญญาณฝั่งละกี่จุด (Buy Stop = Ask + / Sell Stop = Bid −)
-input double          InpSLPeak_Pts        = 500.0;      // SL ฝั่งสวนกลับ = High (สัญญาณ SELL) / Low (สัญญาณ BUY) ของแท่ง ณ ตอนสัญญาณ ± ระยะนี้ (จุด)
-input double          InpCounterMaxSL_Pts  = 5000.0;     // SL ฝั่งสวนกลับห่างจากราคาเข้าได้สูงสุดกี่จุด (รวม buffer แล้ว, 0 = ไม่จำกัด)
-input double          InpTrendSL_Pts       = 5000.0;     // ฝั่งตามน้ำ: SL คงที่ห่างจากราคาเข้า (จุด)
-input int             InpStopExpire_Min    = 5;          // Stop Order ที่ยังไม่ถูกเกี่ยว หมดอายุหลังวางกี่นาที
-input int             InpExitBars          = 2;          // ตัดจบที่ราคาปิดของแท่งที่ N หลังแท่งที่ออเดอร์ถูกเกี่ยว (TF ของ Z)
+input double          InpTierLotStep       = 0.01;       // Lot เพิ่มต่อระดับ (T2 = ฐาน+step, T3 = +2·step, T4 = +3·step)
+input double          InpStopDist_Pts      = 1000.0;     // Stop Order ห่างจากราคาตอนสัญญาณฝั่งละกี่จุด (SL ของแต่ละขา = ราคา Stop อีกฝั่ง)
+input int             InpStopExpire_Min    = 15;         // Stop Order ที่ยังไม่ถูกเกี่ยว หมดอายุหลังวางกี่นาที
+input double          InpTP_Pts            = 10000.0;    // TP ห่างจากราคา Stop (จุด, 0 = ไม่มี)
 input double          InpSlippage_Pts      = 300.0;      // Slippage สูงสุดตอนส่งคำสั่ง (จุด)
 input long            InpMagic             = 880100;     // Magic Number
-input string          InpOrderComment      = "7L-CNT";   // คอมเมนต์ออเดอร์ (ต่อท้ายด้วยระดับ / C สวน, F ตาม / Z สุดขั้ว)
+input string          InpOrderComment      = "7L-CNT";   // คอมเมนต์ออเดอร์ (ต่อท้ายด้วย R / S + ระดับ + C สวน / F ตาม + Z สุดขั้ว)
 
-input group "=== 3. เกราะกำไร 3 ขั้น (ทุกขา รวม T5, วัดจากกำไรสูงสุด, SL ขยับทางเดียว) ==="
-input double          InpLock1_Trig_Pts    = 5000.0;     // เกราะขั้น 1: กำไรสูงสุดถึงกี่จุด (0 = ปิดขั้นนี้)
-input double          InpLock1_Pts         = 1500.0;     // เกราะขั้น 1: SL ไปที่ราคาเข้า + กี่จุด (ฝั่งกำไร)
-input double          InpLock2_Trig_Pts    = 10000.0;    // เกราะขั้น 2: กำไรสูงสุดถึงกี่จุด (0 = ปิดขั้นนี้)
-input double          InpLock2_Pts         = 5000.0;     // เกราะขั้น 2: SL ไปที่ราคาเข้า + กี่จุด
-input double          InpLock3_Trig_Pts    = 20000.0;    // เกราะขั้น 3: กำไรสูงสุดถึงกี่จุด (0 = ปิดขั้นนี้)
-input double          InpLock3_Pts         = 10000.0;    // เกราะขั้น 3: SL ไปที่ราคาเข้า + กี่จุด
-input double          InpLongMode_Pts      = 5000.0;     // โหมดวิ่งยาว: ขาเดี่ยว T2-T4 / T5 กำไรสูงสุดถึงกี่จุด → เข้าโหมด (ไม้กลุ่มนี้ไม่ใช้เกราะ 3 ขั้น)
-input double          InpLongTrailStart_Pts = 10000.0;   // โหมดวิ่งยาว: กำไรสูงสุดถึงกี่จุด → เริ่มไล่จี้
-input double          InpLongTrail_Pts     = 8000.0;     // โหมดวิ่งยาว: SL ไล่จี้ห่างราคากี่จุด
-input int             InpLongExitBars      = 4;          // โหมดวิ่งยาว: ตัดจบที่ราคาปิดของแท่งที่ N หลังแท่งที่ถูกเกี่ยว
-input double          InpTrailStep_Pts     = 100.0;      // ไล่จี้ (ไม้จริง): ขยับเมื่อดีขึ้นอย่างน้อยกี่จุด (ไม่เกิน 1 ครั้ง/วินาที)
+input group "=== 3. โล่ไล่จี้ (ทุกขา, วัดจากกำไรสูงสุด, SL ขยับทางเดียว) ==="
+input double          InpTrailStart_Pts    = 1500.0;     // กำไรสูงสุดถึงกี่จุด → เริ่มไล่จี้ + ยกเลิก Stop อีกฝั่ง
+input double          InpTrailDist_Pts     = 1000.0;     // โล่ห่างจากกำไรสูงสุด (ขั้น) กี่จุด
+input double          InpTrailStep_Pts     = 500.0;      // ขยับโล่ทุกกำไรสูงสุดเพิ่มกี่จุด
+input double          InpTrailMaxLock_Pts  = 3000.0;     // ล็อกกำไรได้สูงสุดกี่จุด (0 = ไม่จำกัด)
 
 input group "=== 4. ตัวกรองทั่วไป ==="
 input double          InpMaxSpread_Pts     = 800.0;      // สเปรดสูงสุดที่ยอมให้เข้าไม้ (จุด)
@@ -149,9 +97,8 @@ input int             InpLiveZOffsetPx     = 10;         // ระยะห่�
 input bool            InpShowBarZ          = true;       // แสดงป้ายค่า Z บนแท่งที่ Z ถึงเกณฑ์
 input int             InpBarZBars          = 2000;       // จำนวนแท่งย้อนหลัง (TF ของ Z) ที่แสดงป้าย (สูงสุด 20,000)
 input int             InpBarZFontSize      = 8;          // ขนาดตัวอักษรป้าย Z บนแท่ง
-input bool            InpShowZSpeed        = true;       // ป้าย Z บนแท่ง: แถวที่ 2 = เร็ว / K2
+input bool            InpShowZSpeed        = true;       // ป้าย Z บนแท่ง: แถวที่ 2 = เร็ว
 input double          InpSpeedFromZ        = 1.50;       // ความเร็ว: เริ่มจับเมื่อ Z ตัวใดตัวหนึ่งตัดขึ้นผ่านค่านี้ (ครั้งล่าสุดในแท่ง)
-input int             InpK2_Window_Sec     = 60;         // K2: นับครั้งที่ทำยอดใหม่ของแท่ง ภายในกี่วินาทีก่อนยอดล่าสุด
 input bool            InpShowBarPanel      = true;       // กล่องรายละเอียดแท่ง (ชี้เมาส์ที่แท่ง → ค่าทั้งหมด, มุมซ้ายล่าง)
 input int             InpPanelFontSize     = 9;          // ขนาดตัวอักษรกล่องรายละเอียดแท่ง
 input double          InpBarZOffset_Pts    = 300.0;      // ระยะห่างป้ายจากไส้เทียน (จุด)
@@ -171,7 +118,7 @@ input color           InpClrLiveNormal     = clrSilver;         // ป้าย 
 input color           InpClrBarZSell       = clrOrangeRed;      // ป้าย Z บนแท่ง: ฝั่ง SELL (เหนือแท่ง)
 input color           InpClrBarZBuy        = clrDeepSkyBlue;    // ป้าย Z บนแท่ง: ฝั่ง BUY (ใต้แท่ง)
 input color           InpClrBarZOther      = clrGray;           // ป้าย Z บนแท่ง: ถึงเกณฑ์ไม่ครบตามเงื่อนไขเข้าไม้
-input color           InpClrBarZInfo       = clrKhaki;          // ป้ายบนแท่งแถวที่ 2: เร็ว / K2
+input color           InpClrBarZInfo       = clrKhaki;          // ป้ายบนแท่งแถวที่ 2: เร็ว
 input color           InpClrPanelBg        = C'20,24,32';       // กล่องรายละเอียดแท่ง: พื้นหลัง
 input color           InpClrPanelText      = clrGainsboro;      // กล่องรายละเอียดแท่ง: ตัวอักษร
 input color           InpClrPanelHead      = clrGold;           // กล่องรายละเอียดแท่ง: หัวข้อ
@@ -208,31 +155,23 @@ struct WeekBlock {
    long e;
 };
 
-// สถานะเฝ้าค่าสุดขั้ว (No new high/low) ของแต่ละฝั่ง — ใช้ร่วมกันทั้ง EA จริงและ Tick Replay
+// สถานะเฝ้าของ 1 ระบบ 1 ฝั่ง — ใช้ร่วมกันทั้ง EA จริงและ Tick Replay (ค่าทุกตัวเป็นทิศของการกระชาก)
 struct WatchState {
    bool   active;
-   int    tier;       // ระดับลึกสุดที่ไปถึงระหว่างเฝ้า (1-4) → เวลารอ / Lot (Z หลุดเกณฑ์ได้ ไม่ลดระดับ)
-   int    max_tier;   // = tier (เก็บไว้แสดงผล)
-   double ext_r;      // ค่าสุดขั้วของ Z_reg ระหว่างเฝ้า
-   double ext_s;      // ค่าสุดขั้วของ Z_SMA ระหว่างเฝ้า (บันทึก / แสดงผล)
-   double ext_px;     // จุดอ้างอิงยอดราคา (Bid): ทำยอดใหม่เกินจุดนี้ ≥ InpNoNewExt_Pts → นับเวลาใหม่
-   long   last_new;   // เวลา (msc) ที่ทำยอดราคาใหม่ล่าสุด
+   int    tier;       // ระดับลึกสุดที่ไปถึงระหว่างเฝ้า (2-4) → Lot (Z หลุดเกณฑ์ได้ ไม่ลดระดับ)
+   double ext;        // Z สุดขั้วระหว่างเฝ้า
+   bool   rising;     // เคยเห็นความเร็วบวก (Z กำลังพุ่ง) ระหว่างเฝ้า
    long   started;    // เวลา (msc) ที่เริ่มเฝ้า
-   double start_px;   // ราคาตอนเริ่มเฝ้า
+   double z, v, a;    // Z / ความเร็ว / ความเร่ง ล่าสุด
+   bool   vok;        // คำนวณความเร็วได้แล้ว
 };
 
-// S2: สถานะสวนที่ไส้ของแท่งปัจจุบัน — ใช้ร่วมกันทั้ง EA จริงและ Tick Replay
-//   k 0 = ไส้บน (SELL) / 1 = ไส้ล่าง (BUY)
-struct S2State {
-   datetime bar;
-   double   p_open, p_high, p_low, p_close;   // แท่งปิดล่าสุด
-   double   p_zhi, p_zlo;      // Z ตัวที่สูงกว่าที่ High / ตัวที่ต่ำกว่าที่ Low ของแท่งปิดล่าสุด
-   bool     ok;                // มีข้อมูลแท่งปิดล่าสุด
-   double   hi, lo;            // High / Low ของแท่งปัจจุบัน (Bid)
-   bool     sb[2];             // สแตนบาย
-   bool     cancel[2];         // ราคาทะลุยอดแท่งปิดล่าสุด → ยกเลิกทั้งแท่ง
-   long     last_new[2];       // เวลายอดใหม่ล่าสุดระหว่างสแตนบาย
-   bool     done;              // เปิด S2 แล้วในแท่งนี้ (หรือทิ้งสัญญาณ)
+// ตัวอย่าง Z รายวินาทีของ 1 ระบบ (วงแหวนตามเลขวินาที) — ใช้คิดความเร็ว / ความเร่ง
+#define VEL_CAP 64
+struct VelState {
+   long   sec_last;   // วินาทีล่าสุดที่มีตัวอย่าง (0 = ยังไม่มี)
+   int    n;          // จำนวนวินาทีต่อเนื่องที่มีตัวอย่าง (สูงสุด VEL_CAP)
+   double z[VEL_CAP];
 };
 
 // ความเร็วของ Z ในแท่งเดียว — ใช้ร่วมกันทั้ง EA จริงและ Tick Replay
@@ -252,9 +191,6 @@ struct ZSpeed {
 struct SideStat {
    ZSpeed sp;           // ความเร็ว (Z ตัวใดก็ได้ = ตัวที่สูงกว่า)
    double peak_z;       // Z สูงสุดในแท่ง (ตัวที่สูงกว่า)
-   int    k2;           // K2: จำนวนครั้งที่ทำยอดใหม่ของแท่ง ภายใน InpK2_Window_Sec ก่อนยอดล่าสุด
-   int    k2_max;       // K2 สูงสุดในแท่ง
-   double ext_px;       // ยอดราคาของแท่งจาก tick (SELL = High / BUY = Low)
 };
 
 // สถิติของแท่งหนึ่ง (เก็บไว้แสดงป้ายบนแท่ง / กล่องรายละเอียด): sd[0] = SELL, sd[1] = BUY
@@ -264,18 +200,9 @@ struct BarSpeed {
    SideStat sd[2];
 };
 
-// สถานะต่อเนื่องข้าม tick ของแต่ละฝั่ง: เวลาที่ทำยอดใหม่ (วงแหวนสำหรับ K2)
-#define K2_RING 512
-struct SideTrack {
-   long   ring[K2_RING];
-   int    head;
-   int    cnt;
-};
-
 // ตัวติดตามต่อ tick (EA จริง 1 ตัว / Tick Replay 1 ตัว)
 struct SpeedTracker {
    BarSpeed  cur;             // แท่งที่กำลังเดิน
-   SideTrack tr[2];
 };
 
 // ค่า Z ของแท่ง (จาก OHLC) สำหรับป้ายบนแท่ง
@@ -328,19 +255,10 @@ string    g_news_names[];
 datetime  g_news_loaded  = 0;
 bool      g_news_ok      = false;   // โหลดปฏิทินข่าวสำเร็จแล้วอย่างน้อย 1 ครั้ง
 
-// --- เฝ้าค่าสุดขั้ว (EA จริง) ---
-WatchState g_wsell;
-WatchState g_wbuy;
-// --- ชุด T5 (EA จริง): แตะ > T5 ในแท่ง → เปิดแท่งถัดไป ---
-int        g_t5_cur_dir     = 0;       // แท่งปัจจุบันแตะแล้ว: −1 = SELL (Z ขึ้น) / +1 = BUY / 0 = ยัง (ฝั่งล่าสุด)
-double     g_t5_cur_z       = 0.0;     // Z สุดขั้วในทิศที่แตะ
-int        g_t5_pend_dir    = 0;       // รอเปิดในแท่งนี้ (จากแท่งก่อน)
-double     g_t5_pend_z      = 0.0;
-datetime   g_t5_pend_until  = 0;       // ติดตัวกรอง → ลองใหม่ได้ถึงเวลานี้
-datetime   g_t5_next_try    = 0;
-// --- ชุด S2 (EA จริง) ---
-S2State    g_s2;
-datetime   g_s2_next_try    = 0;
+// --- เฝ้า (EA จริง): index = ระบบ × 2 + ฝั่ง (ระบบ 0 = REG / 1 = SMA, ฝั่ง 0 = SELL / 1 = BUY) ---
+WatchState g_w[4];
+VelState   g_vel[2];                   // ตัวอย่าง Z รายวินาทีของ REG / SMA
+datetime   g_blk[4];                   // แท่งที่ระบบ / ฝั่งนี้ติดตัวกรอง → หยุดเฝ้าจนจบแท่ง
 SpeedTracker g_trk_live;               // สถิติ tick ของแท่งปัจจุบัน (tick สด)
 SpeedTracker g_trk_rp;                 // สถิติ tick ของแท่งที่ Tick Replay กำลังเล่น
 BarSpeed   g_spd_hist[];               // สถิติ tick ของแท่งที่ผ่านมา (สด + Tick Replay) เรียงตามเวลาแท่ง
@@ -348,8 +266,8 @@ int        g_lbl_ver        = 0;       // ป้ายบนแท่งเป�
 datetime   g_pn_bar         = 0;       // แท่งที่กล่องรายละเอียดแสดงอยู่ (0 = แท่งปัจจุบัน)
 int        g_pn_side        = -1;      // ฝั่งที่เมาส์ชี้ (−1 = เลือกฝั่งที่ Z สูงกว่า)
 string     g_pn_text        = "";
-bool       g_en[8];                    // ปุ่มบนกราฟ: index 2-4 = ระดับ T2-T4, 5 = ชุด T5, 6 = ชุด S2, 7 = 1 ชุด/แท่ง
-datetime   g_set_bar        = 0;       // แท่งที่วางชุด T2-T4 ล่าสุด (EA จริง)
+bool       g_en[8];                    // ปุ่มบนกราฟ: index 2-4 = ระดับ T2-T4, 5 = ระบบ REG, 6 = ระบบ SMA, 7 = 1 ชุด/แท่ง
+datetime   g_set_bar        = 0;       // แท่งที่วางชุดล่าสุด (EA จริง)
 string     g_lay_sig        = "";      // สถานะกราฟตอนจัดป้ายไม้ล่าสุด
 bool       g_bar_changed    = false;   // ขึ้นแท่งใหม่ (TF ของ Z) → ล้างการเฝ้า
 long       g_last_tick_msc  = 0;
@@ -360,22 +278,15 @@ uint       g_heavy_ms       = 0;       // งานแสดงผลหนั�
 
 uint       g_tick_local     = 0;       // GetTickCount ตอน tick ล่าสุด (นาฬิกาเสริม)
 
-// สถานะต่อไม้จริง (เกราะกำไร) — สร้างเมื่อเห็นไม้ครั้งแรก, ลบเมื่อไม้ปิด
+// สถานะต่อไม้จริง (โล่ไล่จี้) — สร้างเมื่อเห็นไม้ครั้งแรก, ลบเมื่อไม้ปิด
 struct PosMon {
    ulong  tk;
    long   open_msc;       // เวลาเข้า (POSITION_TIME_MSC)
    double mfe;            // กำไรสูงสุด (ราคา)
    long   mfe_msc;
-   int    lock_lv;        // ขั้นเกราะที่ขยับ SL แล้ว (0 = ยัง, 4 = ไล่จี้โหมดวิ่งยาว)
-   long   lock_on;        // เวลาที่เกราะขยับ SL ครั้งแรก (0 = ยัง)
-   long   next_try;       // สั่งปิด / แก้ไม่สำเร็จ → ลองใหม่หลังเวลานี้ (msc)
-   int    sys;            // ชุด: 1 = T2-T4 / 2 = T5 / 3 = S2
-   int    mode;           // 0 = ปกติ / 1 = วิ่งยาว
-   bool   both;           // T2-T4: ขาสวนที่ถูกเกี่ยวหลังขาตาม (ใช้เกราะ 3 ขั้น)
-   int    role;           // T2-T4: 0 = ขาเดี่ยว / 1 = ขาตามที่เกี่ยวหลังขาสวน / 2 = ขาสวนที่เกี่ยวหลังขาตาม
-   double want_sl;        // SL ที่ต้องตั้ง (0 = ไม่มี)
-   ulong  close_tk;       // ขาแรกของชุดที่ยังถือ → ต้องปิด (0 = ไม่มี)
-   long   last_mod;       // ขยับ SL ล่าสุด (msc)
+   double lock;           // ระยะล็อกกำไรของโล่ที่ตั้งแล้ว (ราคา, 0 = ยัง)
+   long   lock_on;        // เวลาที่โล่ขยับ SL ครั้งแรก (0 = ยัง)
+   long   next_try;       // สั่งแก้ไม่สำเร็จ → ลองใหม่หลังเวลานี้ (msc)
 };
 
 PosMon     g_pm[];
@@ -572,17 +483,7 @@ bool RefreshClosedBars() {
    BuildZCache(c, g_zc);
    g_ref           = g_zc.ref;
    bool new_bar    = (t0 != g_zbar_time);
-   if(g_zbar_time != 0 && new_bar) {
-      g_bar_changed = true;
-      // T5: แท่งที่เพิ่งปิดแตะ > T5 → รอเปิดในแท่งนี้
-      g_t5_pend_dir   = g_t5_cur_dir;
-      g_t5_pend_z     = g_t5_cur_z;
-      g_t5_pend_until = t0 + (datetime)InpT5_RetrySec;
-      g_t5_cur_dir    = 0;
-      g_t5_cur_z      = 0.0;
-      if(g_t5_pend_dir != 0 && g_en[5])
-         PrintFormat("🔔 T5: แท่งก่อนแตะ Z %+.2f → เปิด %s สวนตอนแท่งใหม่", g_t5_pend_z, (g_t5_pend_dir == -1 ? "SELL" : "BUY"));
-   }
+   if(g_zbar_time != 0 && new_bar) g_bar_changed = true;
 
    // ช่วงแกว่งของแท่งปัจจุบัน
    g_bar0_hi = iHigh(_Symbol, InpZ_Timeframe, 0);
@@ -590,15 +491,8 @@ bool RefreshClosedBars() {
    g_bar0_open = iOpen(_Symbol, InpZ_Timeframe, 0);
    g_bar0_fz   = FloatAtOpen(g_zc, g_bar0_open, g_bar0_fsma, g_bar0_fsd);
 
-   if(new_bar) {   // S2: บริบทของแท่งปิดล่าสุด
-      MqlRates pr;
-      pr.time  = iTime(_Symbol, InpZ_Timeframe, 1);
-      pr.open  = iOpen(_Symbol, InpZ_Timeframe, 1);
-      pr.high  = iHigh(_Symbol, InpZ_Timeframe, 1);
-      pr.low   = iLow (_Symbol, InpZ_Timeframe, 1);
-      pr.close = c[n - 1];
-      S2NewBar(g_s2, t0, c, pr, g_bar0_hi, g_bar0_lo);
-      S2RestoreDone();
+   if(new_bar) {   // แท่งใหม่: ล้างตัวอย่างความเร็ว (Z คิดจากชุดแท่งใหม่) + แท่งนี้วางชุดไปแล้วหรือยัง
+      VelReset(g_vel[0]); VelReset(g_vel[1]);
       SetBarRestore(t0);
    }
 
@@ -725,240 +619,117 @@ datetime BarStartOf(datetime t) {
    return (per > 0) ? (datetime)((long)t - (long)t % per) : t;
 }
 
-// Z สุดขั้วในทิศของการกระชาก (ตัวที่สูงกว่าระหว่าง Z_reg / Z_SMA)
-double ZHi(int dir, double zr, double zs) { return MathMax((dir == -1) ? zr : -zr, (dir == -1) ? zs : -zs); }
+string SysTag(int sys)  { return (sys == 0) ? "REG" : "SMA"; }
+string SysChar(int sys) { return (sys == 0) ? "R" : "S"; }
 
-// ระดับวิกฤตของชุด T2-T4 (ตรวจ T4 → T3 → T2, ข้ามระดับที่ปิดด้วยปุ่ม), zf = Z_float ในทิศของฝั่งนี้:
-//   4 = Z ตัวใดตัวหนึ่ง > T4 | 3 = > T3 (T3 / T4 ไม่ต้องลอย)
-//   2 = ต้องลอย zf > InpFloatMin แล้ว Z ตัวใดตัวหนึ่ง > T2 (v14.80) | 0 = ไม่ถึง   (T5 เป็นชุดแยก ไม่อยู่ในนี้)
-int TierOf(int dir, double zr, double zs, double zf) {
-   double hi = MathMax((dir == -1) ? zr : -zr, (dir == -1) ? zs : -zs);
-   if(g_en[4] && hi > InpT4_Z) return 4;
-   if(g_en[3] && hi > InpT3_Z) return 3;
+// ระดับของ 1 ระบบ (zd = Z ในทิศของการกระชาก, zf = Z_float ในทิศเดียวกัน, ข้ามระดับที่ปิดด้วยปุ่ม):
+//   4 = > T4 | 3 = > T3 | 2 = แท่งลอย zf > InpFloatMin แล้ว > T2 | 0 = ไม่ถึง
+int TierOfZ(double zd, double zf) {
+   if(g_en[4] && zd > InpT4_Z) return 4;
+   if(g_en[3] && zd > InpT3_Z) return 3;
    if(!g_en[2] || (InpFloatFilter && zf <= InpFloatMin)) return 0;
-   if(hi > InpT2_Z) return 2;
-   return 0;
+   return (zd > InpT2_Z) ? 2 : 0;
 }
 
-// เวลารอ (ไม่มีค่าสุดขั้วใหม่) ของแต่ละระดับ
-long TierWaitMs(int tier) {
-   if(tier >= 4) return (long)InpT4_Sec * 1000;
-   return (long)(tier == 3 ? InpT3_Sec : InpT2_Sec) * 1000;
+// ระดับสูงสุดของระบบที่เปิดอยู่ (ป้ายบนแท่ง) — dir −1 = ฝั่ง SELL (Z ขึ้น) / +1 = BUY
+int TierOf(int dir, double zr, double zs, double zf) {
+   int t = 0;
+   if(g_en[5]) t = MathMax(t, TierOfZ((dir == -1) ? zr : -zr, zf));
+   if(g_en[6]) t = MathMax(t, TierOfZ((dir == -1) ? zs : -zs, zf));
+   return t;
 }
 
-// Lot ตามระดับที่ยิง: T2 = InpLot + step, T3 = +2·step, T4 = +3·step, T5 = +4·step
+// Lot ตามระดับที่ยิง: T2 = InpLot + step, T3 = +2·step, T4 = +3·step
 double TierLot(int tier) { return NormalizeLot(InpLot + (MathMax(1, tier) - 1) * InpTierLotStep); }
 
 string StageTag(int tier) { return "T" + IntegerToString(tier); }
 
 void WatchReset(WatchState &w) {
-   w.active   = false;
-   w.tier     = 0;
-   w.max_tier = 0;
-   w.ext_r    = 0.0;
-   w.ext_s    = 0.0;
-   w.ext_px   = 0.0;
-   w.last_new = 0;
-   w.started  = 0;
-   w.start_px = 0.0;
+   w.active = false; w.tier = 0; w.ext = 0.0; w.rising = false; w.started = 0;
+   w.z = 0.0; w.v = 0.0; w.a = 0.0; w.vok = false;
 }
 
-// อัปเดตการเฝ้า: เริ่มเมื่อเข้าเงื่อนไขระดับใดระดับหนึ่ง, ระดับ = ลึกสุดที่ไปถึง (Z หลุดเกณฑ์ระหว่างจับเวลาได้ ไม่ลดระดับ)
-//   นับเวลาใหม่เมื่อ Bid ทำยอดใหม่ (SELL = สูงขึ้น / BUY = ต่ำลง) เกินจุดอ้างอิงล่าสุด ≥ InpNoNewExt_Pts แล้วย้ายจุดอ้างอิง (v14.80)
-//   การเฝ้าระดับ T2: Z_reg หรือ Z_SMA ตัวใดตัวหนึ่งกลับถึง 0 → ยกเลิกแล้วรอสัญญาณใหม่
-//   zf = Z_float ในทิศของฝั่งนี้ — ยกเลิกจากภายนอก: ขึ้นแท่งใหม่ / ชุด T2-T4 ยังไม่จบ
-void WatchUpdate(WatchState &w, int dir, double zr, double zs, long now_msc, double bid, double ask, double zf) {
-   int tier = TierOf(dir, zr, zs, zf);
+// ---------- ความเร็ว / ความเร่งของ Z (ใช้ร่วมกันทั้ง EA จริงและ Tick Replay) ----------
+void VelReset(VelState &v) { v.sec_last = 0; v.n = 0; }
+
+// บันทึก Z ของวินาทีนี้ (ค่าล่าสุดของวินาที) — วินาทีที่ไม่มี tick เติมด้วยค่าก่อนหน้า
+void VelAdd(VelState &v, long msc, double z) {
+   long s = msc / 1000;
+   if(v.sec_last <= 0) { v.sec_last = s; v.n = 1; v.z[(int)(s % VEL_CAP)] = z; return; }
+   if(s < v.sec_last) return;
+   if(s > v.sec_last) {
+      double last = v.z[(int)(v.sec_last % VEL_CAP)];
+      long   gap  = MathMin(s - v.sec_last - 1, (long)VEL_CAP);
+      for(long k = 1; k <= gap; k++) v.z[(int)((v.sec_last + k) % VEL_CAP)] = last;
+      v.n        = (int)MathMin((long)VEL_CAP, (long)v.n + (s - v.sec_last));
+      v.sec_last = s;
+   }
+   v.z[(int)(s % VEL_CAP)] = z;
+}
+
+double Det3(double a11, double a12, double a13, double a21, double a22, double a23, double a31, double a32, double a33) {
+   return a11 * (a22 * a33 - a23 * a32) - a12 * (a21 * a33 - a23 * a31) + a13 * (a21 * a32 - a22 * a31);
+}
+
+// ฟิต Z(t) ≈ c0 + c1·t + c2·t² ด้วย least squares บน InpVelWin_Sec วินาทีล่าสุด (t = 0, −1, −2, …)
+//   → ความเร็ว vel = c1 (Z / วินาที), ความเร่ง acc = 2·c2 (Z / วินาที²) | false = ตัวอย่างไม่พอ
+bool VelCalc(const VelState &v, double &vel, double &acc) {
+   vel = 0.0; acc = 0.0;
+   int m = MathMin(MathMax(3, InpVelWin_Sec), v.n);
+   if(v.sec_last <= 0 || m < MathMax(3, InpVelMinSec)) return false;
+   double s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, y0 = 0, y1 = 0, y2 = 0;
+   for(int k = 0; k < m; k++) {
+      double t = -(double)k, t2 = t * t, y = v.z[(int)((v.sec_last - k) % VEL_CAP)];
+      s0 += 1.0; s1 += t; s2 += t2; s3 += t2 * t; s4 += t2 * t2;
+      y0 += y; y1 += t * y; y2 += t2 * y;
+   }
+   double d = Det3(s0, s1, s2, s1, s2, s3, s2, s3, s4);
+   if(MathAbs(d) < 1e-12) return false;
+   double c1 = Det3(s0, y0, s2, s1, y1, s3, s2, y2, s4) / d;
+   double c2 = Det3(s0, s1, y0, s1, s2, y1, s2, s3, y2) / d;
+   vel = c1;
+   acc = 2.0 * c2;
+   return true;
+}
+
+// อัปเดตการเฝ้าของ 1 ระบบ 1 ฝั่ง ด้วย tick (dir −1 = SELL / +1 = BUY, z = Z ของระบบ, zf = Z_float ทิศฝั่งนี้)
+//   → true = ถึงจุดวางชุด: เคยเห็นความเร็วบวก แล้วความเร็วตัดลง ≤ 0 พร้อมความเร่ง ≤ 0
+bool WatchUpdate(WatchState &w, int dir, double z, double zf, bool vok, double vel, double acc, long msc) {
+   double zd = (dir == -1) ? z : -z;
+   int    tier = TierOfZ(zd, zf);
    if(!w.active) {
-      if(tier < 1) return;
+      if(tier < 2) return false;
       WatchReset(w);
-      w.active   = true;
-      w.tier     = tier;
-      w.max_tier = tier;
-      w.ext_r    = zr;
-      w.ext_s    = zs;
-      w.ext_px   = bid;
-      w.last_new = now_msc;
-      w.started  = now_msc;
-      w.start_px = bid;
-      return;
+      w.active = true; w.tier = tier; w.ext = zd; w.started = msc;
+   } else {
+      if(tier > w.tier) w.tier = tier;
+      if(zd > w.ext) w.ext = zd;
+      if(w.tier <= 2 && zd <= 0.0) { WatchReset(w); return false; }   // T2: Z กลับถึงเส้นกลาง = สัญญาณจบ
    }
-   if(dir == -1) { if(zr > w.ext_r) w.ext_r = zr; if(zs > w.ext_s) w.ext_s = zs; }
-   else          { if(zr < w.ext_r) w.ext_r = zr; if(zs < w.ext_s) w.ext_s = zs; }
-   double eps = PtsToPrice(InpNoNewExt_Pts);
-   if(dir == -1 ? (bid >= w.ext_px + eps) : (bid <= w.ext_px - eps)) { w.ext_px = bid; w.last_new = now_msc; }
-   if(tier > w.tier) w.tier = tier;
-   w.max_tier = w.tier;
-   double a_r = (dir == -1) ? zr : -zr, a_s = (dir == -1) ? zs : -zs;
-   if(w.tier <= 2 && (a_r <= 0.0 || a_s <= 0.0)) WatchReset(w);   // T2: Z กลับถึงเส้นกลาง = สัญญาณจบ
+   w.z   = zd;
+   w.vok = vok;
+   w.v   = vok ? ((dir == -1) ? vel : -vel) : 0.0;
+   w.a   = vok ? ((dir == -1) ? acc : -acc) : 0.0;
+   if(!vok) return false;
+   if(w.v > 0.0) { w.rising = true; return false; }
+   return w.rising && w.a <= 0.0;
 }
 
-long WatchDeadline(const WatchState &w) { return w.last_new + TierWaitMs(w.tier); }
-bool WatchReady(const WatchState &w, long now_msc) { return w.active && now_msc >= WatchDeadline(w); }
-
-// SL ทุกระดับ: High (SELL) / Low (BUY) ของแท่ง (TF ของ Z) ณ ตอนเปิดไม้ ± InpSLPeak_Pts
-double SLPrice(int dir, double bar_hi, double bar_lo) {
-   double d = PtsToPrice(InpSLPeak_Pts);
-   return (dir == -1) ? bar_hi + d : bar_lo - d;
-}
-
-// ที่มาของ SL (บันทึก / แสดงผล)
-#define SLM_PEAK      0   // สวน: ยอดแท่ง ± InpSLPeak_Pts
-#define SLM_PEAK_CAP  1   // สวน: ห่างเกินเพดาน → ราคาเข้า ± InpCounterMaxSL_Pts
-#define SLM_TREND     2   // ตาม: ราคาเข้า ± InpTrendSL_Pts (v14.80)
-#define SLM_FIXED     4   // T5: ราคาเข้า ± InpT5_SL_Pts
-#define SLM_S2        5   // S2: High / Low แท่งปัจจุบัน ± สเปรด (v14.90)
-
-// SL ฝั่งสวน (dir = ทิศของไม้): ยอดแท่ง ± InpSLPeak_Pts แต่ห่างจากราคาเข้าไม่เกิน InpCounterMaxSL_Pts
-double CounterSL(int dir, double entry, double bar_hi, double bar_lo, int &mode) {
-   double sl = SLPrice(dir, bar_hi, bar_lo);
-   mode = SLM_PEAK;
-   if(InpCounterMaxSL_Pts > 0.0) {
-      double cap = PtsToPrice(InpCounterMaxSL_Pts);
-      if(dir == -1 && sl > entry + cap) { sl = entry + cap; mode = SLM_PEAK_CAP; }
-      if(dir ==  1 && sl < entry - cap) { sl = entry - cap; mode = SLM_PEAK_CAP; }
-   }
-   return sl;
-}
-
-// SL ฝั่งตาม (dir = ทิศของไม้): คงที่ InpTrendSL_Pts จากราคาเข้า (v14.80)
-double TrendSL(int dir, double entry, int &mode) {
-   mode = SLM_TREND;
-   return entry - dir * PtsToPrice(InpTrendSL_Pts);
-}
-
-string SLModeCode(int m) {
-   switch(m) {
-      case SLM_PEAK_CAP:  return "PEAK_CAP";
-      case SLM_TREND:     return "TREND_FIXED";
-      case SLM_FIXED:     return "FIXED";
-      case SLM_S2:        return "S2_BAR_EXT";
-   }
-   return "PEAK";
-}
-
-string SLModeText(int m) {
-   switch(m) {
-      case SLM_PEAK_CAP:  return StringFormat("เพดาน %.0f จุดจากราคาเข้า (ยอดแท่ง ± %.0f ห่างเกิน)", InpCounterMaxSL_Pts, InpSLPeak_Pts);
-      case SLM_TREND:     return StringFormat("คงที่ %.0f จุดจากราคาเข้า (ตามน้ำ)", InpTrendSL_Pts);
-      case SLM_FIXED:     return StringFormat("คงที่ %.0f จุดจากราคาเข้า (T5)", InpT5_SL_Pts);
-      case SLM_S2:        return StringFormat("ยอดแท่งปัจจุบัน ± สเปรด (S2, ต่ำสุด %.0f, TP %.1f เท่า)", InpS2_MinSL_Pts, InpS2_RR);
-   }
-   return StringFormat("ยอดแท่ง ± %.0f", InpSLPeak_Pts);
-}
-
-//--------------------------------------------------------------------
-// 📋 ชุด S2 สวนที่ไส้แท่งปิดล่าสุด (ใช้ร่วมกันทั้ง EA จริงและ Tick Replay)
-//--------------------------------------------------------------------
-void S2Clear(S2State &s) {
-   s.bar = 0; s.ok = false;
-   s.p_open = 0.0; s.p_high = 0.0; s.p_low = 0.0; s.p_close = 0.0; s.p_zhi = 0.0; s.p_zlo = 0.0;
-   s.hi = 0.0; s.lo = 0.0; s.done = false;
-   for(int k = 0; k < 2; k++) { s.sb[k] = false; s.cancel[k] = false; s.last_new[k] = 0; }
-}
-
-// แท่งใหม่: c[0..n-1] = ราคาปิด n แท่งที่ปิดแล้ว (c[n-1] = แท่งปิดล่าสุด), prev = OHLC แท่งปิดล่าสุด, hi / lo = แท่งปัจจุบันถึงตอนนี้
-void S2NewBar(S2State &s, datetime bar, const double &c[], const MqlRates &prev, double hi, double lo) {
-   S2Clear(s);
-   s.bar = bar;
-   s.p_open = prev.open; s.p_high = prev.high; s.p_low = prev.low; s.p_close = prev.close;
-   s.hi = hi; s.lo = lo;
-   int    n = InpZ_Period;
-   double zr, zs;
-   s.ok    = (prev.high > 0.0 && prev.low > 0.0 && ArraySize(c) >= n);
-   s.p_zhi = (s.ok && ZForBarPrice(c, n - 1, prev.high, zr, zs)) ? MathMax(zr, zs) : 0.0;
-   s.p_zlo = (s.ok && ZForBarPrice(c, n - 1, prev.low,  zr, zs)) ? MathMin(zr, zs) : 0.0;
-}
-
-// ฝั่ง k (0 = ไส้บน → SELL / 1 = ไส้ล่าง → BUY): แท่งปิดล่าสุดถึงเกณฑ์ไหม
-bool S2Armed(const S2State &s, int k) { return s.ok && ((k == 0) ? (s.p_zhi > InpS2_PrevZ) : (s.p_zlo < -InpS2_PrevZ)); }
-
-// tick ของแท่งปัจจุบัน: High / Low → ยกเลิก (ทะลุยอดแท่งปิดล่าสุด) / สแตนบาย (เข้าไส้) / ยอดใหม่ระหว่างสแตนบาย
-void S2Tick(S2State &s, double bid, long msc) {
-   if(s.bar == 0) return;
-   bool nh = (s.hi <= 0.0 || bid > s.hi), nl = (s.lo <= 0.0 || bid < s.lo);
-   if(nh) s.hi = bid;
-   if(nl) s.lo = bid;
-   for(int k = 0; k < 2; k++) {
-      if(!S2Armed(s, k) || s.cancel[k]) continue;
-      bool brk = (k == 0) ? (s.hi > s.p_high) : (s.lo < s.p_low);
-      if(brk) { s.cancel[k] = true; s.sb[k] = false; continue; }
-      if(!s.sb[k]) {
-         bool in_zone = (k == 0) ? (bid >= MathMax(s.p_open, s.p_close)) : (bid <= MathMin(s.p_open, s.p_close));
-         if(in_zone) { s.sb[k] = true; s.last_new[k] = msc; }
-         continue;
-      }
-      if((k == 0) ? nh : nl) s.last_new[k] = msc;
-   }
-}
-
-long S2Deadline(const S2State &s, int k) { return s.last_new[k] + (long)InpS2_NoNewSec * 1000; }
-
-// พร้อมยิงไหม → −1 SELL / +1 BUY / 0
-int S2Ready(const S2State &s, long msc) {
-   if(s.sb[0] && !s.cancel[0] && s.hi < s.p_high && msc >= S2Deadline(s, 0)) return -1;
-   if(s.sb[1] && !s.cancel[1] && s.lo > s.p_low  && msc >= S2Deadline(s, 1)) return  1;
-   return 0;
-}
-
-
-// ชุด T5: บันทึกการแตะ > InpT5_Z ในแท่ง (แตะทั้ง 2 ฝั่ง = ใช้ฝั่งล่าสุด) — dir = ทิศของไม้สวน
-void T5Touch(int &cur_dir, double &cur_z, double zr, double zs) {
-   double hi = MathMax(zr, zs), lo = MathMin(zr, zs);
-   if(hi > InpT5_Z)  { if(cur_dir != -1) { cur_dir = -1; cur_z = hi; } else cur_z = MathMax(cur_z, hi); }
-   if(lo < -InpT5_Z) { if(cur_dir !=  1) { cur_dir =  1; cur_z = lo; } else cur_z = MathMin(cur_z, lo); }
-}
-
-// S2: SL = High (SELL) / Low (BUY) แท่งปัจจุบัน ± สเปรด, ระยะต่ำสุด InpS2_MinSL_Pts, TP = InpS2_RR × ระยะ SL (v14.90)
-//   คืน false = ระยะ SL เกิน InpS2_MaxSL_Pts → ยกเลิก
-bool S2Plan(const S2State &s, int dir, double bid, double ask, double &sl, double &tp, double &dist) {
-   double entry = (dir == -1) ? bid : ask, spread = ask - bid;
-   double raw   = (dir == -1) ? s.hi + spread : s.lo - spread;
-   dist = MathMax((dir == -1) ? raw - entry : entry - raw, PtsToPrice(InpS2_MinSL_Pts));
-   sl   = entry - dir * dist;
-   tp   = entry + dir * dist * InpS2_RR;
-   return (InpS2_MaxSL_Pts <= 0.0 || dist <= PtsToPrice(InpS2_MaxSL_Pts) + _Point * 0.5);
+// โล่ไล่จี้ (ใช้ร่วมกัน): กำไรสูงสุดถึง InpTrailStart_Pts → ล็อก = (กำไรสูงสุดปัดลงเป็นขั้น InpTrailStep_Pts) − InpTrailDist_Pts
+//   สูงสุด InpTrailMaxLock_Pts → ระยะล็อกจากราคาเข้า (ราคา), 0 = ยังไม่ถึง
+double TrailLock(double mfe) {
+   if(InpTrailStart_Pts <= 0.0 || mfe < PtsToPrice(InpTrailStart_Pts)) return 0.0;
+   double start = PtsToPrice(InpTrailStart_Pts), step = PtsToPrice(InpTrailStep_Pts);
+   double peak  = (step > 0.0) ? start + MathFloor((mfe - start) / step + 1e-9) * step : mfe;
+   double lock  = peak - PtsToPrice(InpTrailDist_Pts);
+   if(InpTrailMaxLock_Pts > 0.0) lock = MathMin(lock, PtsToPrice(InpTrailMaxLock_Pts));
+   return lock;
 }
 
 // SL a ดีกว่า (ฝั่งกำไรมากกว่า) b ไหม — b ≤ 0 = ยังไม่มี SL
 bool SLBetter(int dir, double a, double b) { return (b <= 0.0) || ((dir == 1) ? (a > b + _Point * 0.5) : (a < b - _Point * 0.5)); }
 
-// เกราะ / ไล่จี้ (ใช้ร่วมกัน) → SL เป้าหมาย (0 = ยังไม่ขยับ) + lv (1-3 = เกราะขั้น, 4 = ไล่จี้)
-//   mode 0 = เกราะ 3 ขั้น / 1 = วิ่งยาว: ไล่จี้ห่าง InpLongTrail_Pts เมื่อกำไรสูงสุดถึง InpLongTrailStart_Pts (ไม่มีเกราะ)
-double ShieldSL(int dir, double entry, double mfe, double bid, double ask, int mode, int &lv) {
-   double lock;
-   if(mode == 0) { lv = LockOf(mfe, lock); return (lv > 0) ? entry + dir * lock : 0.0; }
-   lv = 0;   // โหมดวิ่งยาว: ไม่ใช้เกราะ 3 ขั้น — ไล่จี้อย่างเดียว (v14.92)
-   if(InpLongTrailStart_Pts <= 0.0 || mfe < PtsToPrice(InpLongTrailStart_Pts)) return 0.0;
-   lv = 4;
-   return (dir == 1) ? bid - PtsToPrice(InpLongTrail_Pts) : ask + PtsToPrice(InpLongTrail_Pts);
-}
-
-// เข้าโหมดวิ่งยาวได้ไหม: ไม้ที่เข้าเงื่อนไข + กำไรสูงสุดถึง InpLongMode_Pts
-bool LongModeDue(int sys, bool both, double mfe) {
-   return LongEligible(sys, both) && InpLongMode_Pts > 0.0 && mfe >= PtsToPrice(InpLongMode_Pts);
-}
-
-// ไม้ที่เข้าเงื่อนไขโหมดวิ่งยาว (ไม่ใช้เกราะ 3 ขั้นเลย): T5 / T2-T4 ที่ไม่ใช่ขาสวนที่เกี่ยวหลังขาตาม
-bool LongEligible(int sys, bool both) { return sys == 2 || (sys == 1 && !both); }
-
-// ขาตามที่เกี่ยวหลังขาสวน: SL = ราคาเปิดแท่งสัญญาณ (o0) → ผิดฝั่ง = ราคาเปิดแท่งก่อนหน้า (o1) → ผิดฝั่งอีก = ราคา Stop ของขาสวน (fb)
-double TrendFlipSL(int dir, double entry, double o0, double o1, double fb) {
-   if(o0 > 0.0 && (dir == 1 ? o0 < entry : o0 > entry)) return o0;
-   if(o1 > 0.0 && (dir == 1 ? o1 < entry : o1 > entry)) return o1;
-   return fb;
-}
-
-// เกราะกำไร 3 ขั้น (ใช้ร่วมกัน): ขั้นสูงสุดที่กำไรสูงสุด mfe ถึง → lv (0 = ยังไม่ถึง) + ระยะล็อกจากราคาเข้า (ราคา)
-int LockOf(double mfe, double &lock) {
-   lock = 0.0;
-   if(InpLock3_Trig_Pts > 0.0 && mfe >= PtsToPrice(InpLock3_Trig_Pts)) { lock = PtsToPrice(InpLock3_Pts); return 3; }
-   if(InpLock2_Trig_Pts > 0.0 && mfe >= PtsToPrice(InpLock2_Trig_Pts)) { lock = PtsToPrice(InpLock2_Pts); return 2; }
-   if(InpLock1_Trig_Pts > 0.0 && mfe >= PtsToPrice(InpLock1_Trig_Pts)) { lock = PtsToPrice(InpLock1_Pts); return 1; }
-   return 0;
-}
-
-// ตัวกรองตอนยิง (ใช้ร่วมกัน) — เวลาตลาด (1 ชม.หลังเปิด / ก่อนปิดสัปดาห์) + เพดานสเปรด
+// ตัวกรองตอนวาง (ใช้ร่วมกัน) — เวลาตลาด (1 ชม.หลังเปิด / ก่อนปิดสัปดาห์) + เพดานสเปรด
 string EntryBlockReason(int ts, double bid, double ask) {
    if(ts == TS_WAIT_OPEN)  return "หลังตลาดเปิดสัปดาห์";
    if(ts == TS_WAIT_CLOSE) return "ก่อนตลาดปิดสัปดาห์";
@@ -1112,79 +883,33 @@ string TimeStateText(int ts, datetime now) {
 //====================================================================
 // 💼 ORDER MANAGEMENT
 //====================================================================
-// วาง Stop Order 1 ตัว: dir = ทิศของไม้ (+1 BUY STOP ที่ Ask + dist / −1 SELL STOP ที่ Bid − dist), kind "C" สวน / "F" ตาม
-//   คอมเมนต์ "<InpOrderComment> T3 C X3.25" (X = Z สุดขั้วในทิศกระชาก) — เคารพ Stops Level ทั้งราคาเข้าและ SL
-bool PlaceStop(int dir, int stage, string kind, double bid, double ask, double sl, string sl_note, datetime expire, double ext_z, double &price_out) {
-   double lot   = TierLot(stage);
-   double dist  = PtsToPrice(InpStopDist_Pts);
-   double stops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
-   double price = (dir == 1) ? ask + dist : bid - dist;
-   if(dir == 1) price = MathMax(price, ask + stops + _Point);
-   else         price = MathMin(price, bid - stops - _Point);
-   price = ND(price);
-   if(dir == 1) sl = MathMin(sl, price - stops - _Point);   // SL ต้องอยู่ฝั่งขาดทุนของราคาเข้า
-   else         sl = MathMax(sl, price + stops + _Point);
-   sl = ND(sl);
-   string cmt = StringFormat("%s %s %s X%.2f", InpOrderComment, StageTag(stage), kind, ext_z);
+// วาง Stop Order 1 ตัว (ราคา / SL / TP คำนวณมาแล้ว): dir = ทิศของไม้, kind "C" สวน / "F" ตาม
+//   คอมเมนต์ "<InpOrderComment> R T3 C X3.25" (R = REG / S = SMA, X = Z สุดขั้วในทิศกระชาก)
+bool PlaceStop(int sys, int dir, int stage, string kind, double price, double sl, double tp, datetime expire, double ext_z) {
+   double lot = TierLot(stage);
+   string cmt = StringFormat("%s %s %s %s X%.2f", InpOrderComment, SysChar(sys), StageTag(stage), kind, ext_z);
    ENUM_ORDER_TYPE_TIME tt    = ORDER_TIME_GTC;
    datetime             exp_t = 0;
-   if((SymbolInfoInteger(_Symbol, SYMBOL_EXPIRATION_MODE) & SYMBOL_EXPIRATION_SPECIFIED) != 0) { tt = ORDER_TIME_SPECIFIED; exp_t = expire; }
-   bool ok = (dir == 1) ? trade.BuyStop (lot, price, _Symbol, sl, 0.0, tt, exp_t, cmt)
-                        : trade.SellStop(lot, price, _Symbol, sl, 0.0, tt, exp_t, cmt);
+   if((SymbolInfoInteger(_Symbol, SYMBOL_EXPIRATION_MODE) & SYMBOL_EXPIRATION_SPECIFIED) != 0) { tt = ORDER_TIME_SPECIFIED; exp_t = expire + 60; }   // EA ลบเองตรงเวลา, โบรกเป็นตัวสำรอง
+   bool ok = (dir == 1) ? trade.BuyStop (lot, price, _Symbol, sl, tp, tt, exp_t, cmt)
+                        : trade.SellStop(lot, price, _Symbol, sl, tp, tt, exp_t, cmt);
    uint rc = trade.ResultRetcode();
-   price_out = price;
    if(ok && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_PLACED)) {
-      PrintFormat("✅ วาง %s %s %s %.2f lot @ %s | SL %s (%s, ห่าง %.0f จุด) | หมดอายุ %s",
-                  StageTag(stage), (kind == "C" ? "สวน" : "ตาม"), (dir == 1 ? "BUY STOP" : "SELL STOP"), lot,
-                  DoubleToString(price, _Digits), DoubleToString(sl, _Digits), sl_note,
-                  PriceToPts(MathAbs(price - sl)), TimeToString(expire, TIME_MINUTES));
+      PrintFormat("✅ วาง %s %s %s %s %.2f lot @ %s | SL %s (ราคา Stop อีกฝั่ง, ห่าง %.0f) | TP %s | หมดอายุ %s",
+                  SysTag(sys), StageTag(stage), (kind == "C" ? "สวน" : "ตาม"), (dir == 1 ? "BUY STOP" : "SELL STOP"), lot,
+                  DoubleToString(price, _Digits), DoubleToString(sl, _Digits), PriceToPts(MathAbs(price - sl)),
+                  (tp > 0.0 ? DoubleToString(tp, _Digits) : "-"), TimeToString(expire, TIME_MINUTES));
       return true;
    }
-   PrintFormat("❌ วาง %s %s %s ไม่สำเร็จ: %u %s", StageTag(stage), (kind == "C" ? "สวน" : "ตาม"), (dir == 1 ? "BUY STOP" : "SELL STOP"),
-               rc, trade.ResultRetcodeDescription());
+   PrintFormat("❌ วาง %s %s %s %s ไม่สำเร็จ: %u %s", SysTag(sys), StageTag(stage), (kind == "C" ? "สวน" : "ตาม"),
+               (dir == 1 ? "BUY STOP" : "SELL STOP"), rc, trade.ResultRetcodeDescription());
    return false;
 }
 
-// S2: Market (dir = ทิศของไม้) พร้อม SL / TP ที่โบรก (เคารพ Stops Level) — คอมเมนต์ "<InpOrderComment> S2 X2.80"
-bool OpenMarketS2(int dir, double bid, double ask, double sl, double tp, double z_ref) {
-   double lot   = NormalizeLot(InpS2_Lot);
-   double stops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
-   if(dir == -1) { sl = MathMax(sl, ask + stops + _Point); tp = MathMin(tp, bid - stops - _Point); }
-   else          { sl = MathMin(sl, bid - stops - _Point); tp = MathMax(tp, ask + stops + _Point); }
-   sl = ND(sl); tp = ND(tp);
-   string cmt = StringFormat("%s S2 X%.2f", InpOrderComment, MathAbs(z_ref));
-   bool   ok  = (dir == -1) ? trade.Sell(lot, _Symbol, bid, sl, tp, cmt) : trade.Buy(lot, _Symbol, ask, sl, tp, cmt);
-   uint   rc  = trade.ResultRetcode();
-   if(ok && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_PLACED || rc == TRADE_RETCODE_DONE_PARTIAL)) {
-      double px = trade.ResultPrice();
-      PrintFormat("✅ เปิด S2 สวนที่ไส้ %s %.2f lot @ %s | SL %s (ห่าง %.0f) | TP %s (ห่าง %.0f) | Z ที่ยอดแท่งก่อน %+.2f",
-                  (dir == -1 ? "SELL" : "BUY"), lot, DoubleToString(px, _Digits), DoubleToString(sl, _Digits), PriceToPts(MathAbs(sl - px)),
-                  DoubleToString(tp, _Digits), PriceToPts(MathAbs(tp - px)), z_ref);
-      return true;
-   }
-   PrintFormat("❌ เปิด S2 %s ไม่สำเร็จ: %u %s", (dir == -1 ? "SELL" : "BUY"), rc, trade.ResultRetcodeDescription());
-   return false;
-}
-
-// T5: สวนกลับด้วย Market (dir = ทิศของไม้), SL คงที่ InpT5_SL_Pts จากราคาเข้า (เคารพ Stops Level), ไม่มี TP (ตัดจบตามเวลา)
-//   คอมเมนต์ "<InpOrderComment> T5 M X4.25"
-bool OpenMarketT5(int dir, double bid, double ask, double ext_z) {
-   double lot   = TierLot(5);
-   double price = (dir == -1) ? bid : ask;
-   double stops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
-   double dist  = PtsToPrice(InpT5_SL_Pts);
-   double sl    = (dir == -1) ? MathMax(price + dist, ask + stops + _Point) : MathMin(price - dist, bid - stops - _Point);
-   sl = ND(sl);
-   string cmt = StringFormat("%s %s M X%.2f", InpOrderComment, StageTag(5), ext_z);
-   bool   ok  = (dir == -1) ? trade.Sell(lot, _Symbol, bid, sl, 0.0, cmt) : trade.Buy(lot, _Symbol, ask, sl, 0.0, cmt);
-   uint   rc  = trade.ResultRetcode();
-   if(ok && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_PLACED || rc == TRADE_RETCODE_DONE_PARTIAL)) {
-      PrintFormat("✅ เปิด T5 สวน %s %.2f lot @ %s | SL %s (คงที่ %.0f จุด) | Z สุดขั้ว %.2f",
-                  (dir == -1 ? "SELL" : "BUY"), lot, DoubleToString(trade.ResultPrice(), _Digits), DoubleToString(sl, _Digits), InpT5_SL_Pts, ext_z);
-      return true;
-   }
-   PrintFormat("❌ เปิด T5 %s ไม่สำเร็จ: %u %s", (dir == -1 ? "SELL" : "BUY"), rc, trade.ResultRetcodeDescription());
-   return false;
+int OurPositionsTotal() {
+   int b, s;
+   CountPositions(b, s);
+   return b + s;
 }
 
 bool IsOurOrder() {
@@ -1200,172 +925,107 @@ int OurPendingTotal() {
    return n;
 }
 
-// ชุดของไม้จากคอมเมนต์: 1 = T2-T4 (Stop) / 2 = T5 (Market) / 3 = S2
+// ระบบจากคอมเมนต์: 0 = REG / 1 = SMA (−1 = อ่านไม่ได้ / ไม้จากเวอร์ชันเก่า)
 int SysOfComment(string c) {
-   if(StringFind(c, InpOrderComment + " S2") >= 0) return 3;
-   if(StringFind(c, " T5 ") >= 0) return 2;
-   return 1;
+   if(StringFind(c, InpOrderComment + " R ") >= 0) return 0;
+   if(StringFind(c, InpOrderComment + " S ") >= 0) return 1;
+   return -1;
 }
 
-// จำนวนไม้ที่ถืออยู่ของชุด sys
-int SysPositions(int sys) {
-   int n = 0;
-   for(int i = PositionsTotal() - 1; i >= 0; i--) {
-      ulong t = PositionGetTicket(i);
-      if(t != 0 && IsOurPosition() && SysOfComment(PositionGetString(POSITION_COMMENT)) == sys) n++;
-   }
-   return n;
-}
+// ชุดยังไม่จบ = ยังมีออเดอร์รอหรือไม้ที่ถืออยู่ (รู้สถานะได้แม้ EA รีสตาร์ท) — วางได้ทีละชุด
+bool SetActive() { return OurPendingTotal() > 0 || OurPositionsTotal() > 0; }
 
-// ชุด T2-T4 ยังไม่จบ = ยังมีออเดอร์รอ (มีแต่ของชุดนี้) หรือไม้ของชุดนี้ถืออยู่ (รู้สถานะได้แม้ EA รีสตาร์ท) — T5 / S2 ไม่นับ
-bool SetActive() { return OurPendingTotal() > 0 || SysPositions(1) > 0; }
-
-// ระดับ (T2-T5) จากคอมเมนต์ของดีลเปิด เช่น "7L-CNT T3 C X3.25" (0 = อ่านไม่ได้ / S2) — ใช้กับมาร์กจุดเปิดไม้
+// ระดับ (T2-T4) จากคอมเมนต์ของดีลเปิด เช่น "7L-CNT R T3 C X3.25" (0 = อ่านไม่ได้) — ใช้กับมาร์กจุดเปิดไม้
 int TierFromComment(string c) {
-   for(int t = 5; t >= 2; t--)
+   for(int t = 4; t >= 2; t--)
       if(StringFind(c, " T" + IntegerToString(t) + " ") >= 0) return t;
    return 0;
 }
 
-// ฝั่งของออเดอร์จากคอมเมนต์: "ตาม" (F) / "S2" / "สวน" (C, M = T5 Market)
+// ฝั่งของออเดอร์จากคอมเมนต์: "REG สวน" / "SMA ตาม" ...
 string KindFromComment(string c) {
-   if(StringFind(c, " F ") >= 0) return "ตาม";
-   if(SysOfComment(c) == 3) return "S2";
-   return "สวน";
+   int    sys = SysOfComment(c);
+   string k   = (StringFind(c, " F ") >= 0) ? "ตาม" : "สวน";
+   return (sys >= 0) ? SysTag(sys) + " " + k : k;
 }
-
 
 //--------------------------------------------------------------------
 // 🎯 วางชุดออเดอร์ (EA จริง)
 //--------------------------------------------------------------------
-// ครบเวลาเฝ้าของระดับ (T2 5 วิ / T3 2 วิ / T4 2 วิ) → ตัวกรอง → วาง Stop สวน + Stop ตาม (ติดตัวกรอง = ทิ้งสัญญาณ)
-//   dir = ทิศของฝั่งสวน (−1 = สัญญาณ SELL จาก Z ขึ้น / +1 = สัญญาณ BUY จาก Z ลง)
-void LiveFire(int dir, int ts, double bid, double ask) {
-   WatchState w;
-   if(dir == -1) w = g_wsell; else w = g_wbuy;
-   string   side = (dir == -1) ? "SELL" : "BUY";
-   int      tier = w.tier;
-   datetime now  = ServerNow();
+// ราคาของชุด (ใช้ร่วมกัน): สัญญาณ dir (−1 SELL / +1 BUY) → ขาสวน (ทิศ dir) / ขาตาม (ทิศตรงข้าม)
+//   pc / pf = ราคา Stop, SL ของแต่ละขา = ราคา Stop อีกฝั่ง, TP = ราคา Stop ± InpTP_Pts
+void SetPrices(int dir, double bid, double ask, double stops, double &pc, double &pf, double &tpc, double &tpf) {
+   double dist = PtsToPrice(InpStopDist_Pts);
+   double pb = MathMax(ask + dist, ask + stops + _Point);   // Buy Stop
+   double ps = MathMin(bid - dist, bid - stops - _Point);   // Sell Stop
+   pc = (dir == -1) ? ps : pb;
+   pf = (dir == -1) ? pb : ps;
+   double tp = PtsToPrice(InpTP_Pts);
+   tpc = (InpTP_Pts > 0.0) ? pc + dir * tp : 0.0;
+   tpf = (InpTP_Pts > 0.0) ? pf - dir * tp : 0.0;
+}
 
+// ถึงจุดวาง → ตัวกรอง → วาง Stop สวน + ตาม (ติดตัวกรอง = ฝั่งนี้ของระบบนี้หยุดจนจบแท่ง)
+void LiveFire(int sys, int dir, int ts, double bid, double ask) {
+   int    wi   = sys * 2 + ((dir == -1) ? 0 : 1);
+   string side = (dir == -1) ? "SELL" : "BUY";
+   int    tier = g_w[wi].tier;
+   datetime now = ServerNow();
    string why = EntryBlockReason(ts, bid, ask);
    if(why == "" && !TradeAllowed()) why = "ปิด Algo Trading อยู่";
    if(why != "") {
-      g_last_status = StringFormat("เฝ้า %s %s ครบเวลาแล้ว แต่ติด: %s → ทิ้งสัญญาณ", side, StageTag(tier), why);
-      if(dir == -1) WatchReset(g_wsell); else WatchReset(g_wbuy);
+      g_blk[wi]     = g_zbar_time;
+      g_last_status = StringFormat("%s %s %s ถึงจุดวางแล้ว แต่ติด: %s → หยุดฝั่งนี้จนจบแท่ง", SysTag(sys), side, StageTag(tier), why);
+      WatchReset(g_w[wi]);
       return;
    }
    if(now < g_next_try) return;
-
-   double   hi     = MathMax(g_bar0_hi, bid);
-   double   lo     = (g_bar0_lo > 0.0) ? MathMin(g_bar0_lo, bid) : bid;
-   double   ext_z  = ZHi(dir, w.ext_r, w.ext_s);
+   double stops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
+   double pc, pf, tpc, tpf;
+   SetPrices(dir, bid, ask, stops, pc, pf, tpc, tpf);
+   pc = ND(pc); pf = ND(pf); tpc = ND(tpc); tpf = ND(tpf);
    datetime expire = now + (datetime)(InpStopExpire_Min * 60);
-   double   pc = 0.0, pf = 0.0;
-   double   dist   = PtsToPrice(InpStopDist_Pts);
-   double   ec     = (dir == 1) ? ask + dist : bid - dist;   // ราคาเข้าของขาสวน / ขาตาม
-   double   ef     = (dir == 1) ? bid - dist : ask + dist;
-   int      mc, mf;
-   double   slc    = CounterSL(dir, ec, hi, lo, mc);
-   double   slf    = TrendSL(-dir, ef, mf);
-   bool     okc = PlaceStop( dir, tier, "C", bid, ask, slc, SLModeText(mc), expire, ext_z, pc);
-   bool     okf = PlaceStop(-dir, tier, "F", bid, ask, slf, SLModeText(mf), expire, ext_z, pf);
+   double   ext    = g_w[wi].ext;
+   bool okc = PlaceStop(sys,  dir, tier, "C", pc, pf, tpc, expire, ext);
+   bool okf = PlaceStop(sys, -dir, tier, "F", pf, pc, tpf, expire, ext);
    if(okc || okf) {
       g_set_bar     = g_zbar_time;
-      g_last_status = StringFormat("วางชุด %s %s (Lot %.2f) | สวน %s @ %s%s | ตาม %s @ %s%s | สุดขั้ว R %+.2f / S %+.2f",
-                                   side, StageTag(tier), TierLot(tier),
+      g_last_status = StringFormat("วางชุด %s %s %s (Lot %.2f) | Z %+.2f สุดขั้ว %+.2f | v %+.3f a %+.3f | สวน %s @ %s%s | ตาม %s @ %s%s",
+                                   SysTag(sys), side, StageTag(tier), TierLot(tier), g_w[wi].z, ext, g_w[wi].v, g_w[wi].a,
                                    (dir == -1 ? "SELL STOP" : "BUY STOP"), DoubleToString(pc, _Digits), (okc ? "" : " ❌"),
-                                   (dir == -1 ? "BUY STOP" : "SELL STOP"), DoubleToString(pf, _Digits), (okf ? "" : " ❌"),
-                                   w.ext_r, w.ext_s);
-      PrintFormat("   📈 สถิติแท่ง ณ ตอนสัญญาณ (ฝั่งกระชาก): %s", LiveStatText(dir == -1 ? 0 : 1));
-      WatchReset(g_wsell);
-      WatchReset(g_wbuy);
+                                   (dir == -1 ? "BUY STOP" : "SELL STOP"), DoubleToString(pf, _Digits), (okf ? "" : " ❌"));
+      for(int k = 0; k < 4; k++) WatchReset(g_w[k]);
    } else {
       g_next_try    = now + 1;   // กันยิงคำสั่งรัว ๆ เมื่อโบรกปฏิเสธ (ยังเฝ้าต่อ)
       g_last_status = side + " วางชุดออเดอร์ไม่สำเร็จ: " + trade.ResultRetcodeDescription();
    }
 }
 
-// เรียกทุก Tick และทุก 200 ms — ขึ้นแท่งใหม่ = ล้างการเฝ้า, ชุด T2-T4 ยังไม่จบ (ออเดอร์รอ / ไม้ของชุดนี้) = ไม่หาสัญญาณใหม่ (T5 / S2 ไม่นับ)
-//   (เวลาตลาด / สเปรด ตรวจตอนวางใน LiveFire)
-void LiveSignalStep(long now_msc, int ts, double bid, double ask, bool update_watch) {
+// เรียกทุก Tick (หลังอัปเดต Z + ตัวอย่างความเร็ว) — ตรวจเฉพาะตอนมี tick ให้ตรงกับ Tick Replay
+void LiveSignalStep(long now_msc, int ts, double bid, double ask) {
    if(!g_z_valid) return;
-   if(g_bar_changed || SetActive()) {
-      WatchReset(g_wsell);
-      WatchReset(g_wbuy);
-      g_bar_changed = false;
-      if(SetActive()) return;
-   }
-   if(SetBarUsed(g_set_bar, g_zbar_time)) { WatchReset(g_wsell); WatchReset(g_wbuy); return; }   // 1 ชุด/แท่ง
-   if(update_watch) {
-      WatchUpdate(g_wsell, -1, g_z_reg, g_z_sma, now_msc, bid, ask, ZFloat(-1, g_bar0_fz));
-      WatchUpdate(g_wbuy,   1, g_z_reg, g_z_sma, now_msc, bid, ask, ZFloat( 1, g_bar0_fz));
-   }
-   if(WatchReady(g_wsell, now_msc))     LiveFire(-1, ts, bid, ask);
-   else if(WatchReady(g_wbuy, now_msc)) LiveFire( 1, ts, bid, ask);
-}
-
-// ชุด T5 (EA จริง): แท่งก่อนแตะ > T5 → เปิด Market สวนตอนแท่งใหม่ — ไม่ต่อคิวชุดอื่น, ถือได้ทีละ 1 ไม้
-//   ติดตัวกรอง → ลองใหม่ได้ภายใน InpT5_RetrySec วินาทีแรกของแท่ง แล้วทิ้ง
-void LiveT5Step(datetime now, int ts, double bid, double ask) {
-   if(g_t5_pend_dir == 0) return;
-   int    dir  = g_t5_pend_dir;
-   string side = (dir == -1) ? "SELL" : "BUY";
-   if(!g_en[5]) { g_t5_pend_dir = 0; return; }
-   if(SysPositions(2) > 0) { g_t5_pend_dir = 0; g_last_status = "T5 " + side + ": ยังถือไม้ T5 อยู่ → ไม่เปิดซ้อน"; return; }
-   if(now > g_t5_pend_until) {
-      g_t5_pend_dir = 0;
-      g_last_status = StringFormat("T5 %s: ติดตัวกรองเกิน %d วิแรกของแท่ง → ทิ้งสัญญาณ", side, InpT5_RetrySec);
-      return;
-   }
-   string why = EntryBlockReason(ts, bid, ask);
-   if(why == "" && !TradeAllowed()) why = "ปิด Algo Trading อยู่";
-   if(why != "") { g_last_status = "T5 " + side + " รอ (แท่งก่อนแตะ Z " + DoubleToString(g_t5_pend_z, 2) + "): " + why; return; }
-   if(now < g_t5_next_try) return;
-   if(OpenMarketT5(dir, bid, ask, MathAbs(g_t5_pend_z))) {
-      g_last_status = StringFormat("เปิด T5 สวน %s ตอนแท่งใหม่ (Lot %.2f, SL คงที่ %.0f) | แท่งก่อนแตะ Z %+.2f", side, TierLot(5), InpT5_SL_Pts, g_t5_pend_z);
-      g_t5_pend_dir = 0;
-   } else {
-      g_t5_next_try = now + 1;
-      g_last_status = "T5 " + side + " ส่งคำสั่งไม่สำเร็จ: " + trade.ResultRetcodeDescription();
+   bool reset = g_bar_changed || SetActive() || SetBarUsed(g_set_bar, g_zbar_time) ||
+                now_msc >= ((long)g_zbar_time + PeriodSeconds(InpZ_Timeframe)) * 1000;   // ไม่วางหลังเวลาปิดแท่ง
+   g_bar_changed = false;
+   if(reset) { for(int k = 0; k < 4; k++) WatchReset(g_w[k]); return; }
+   for(int sys = 0; sys < 2; sys++) {
+      if(!g_en[5 + sys]) { WatchReset(g_w[sys * 2]); WatchReset(g_w[sys * 2 + 1]); continue; }
+      double vel, acc;
+      bool   vok = VelCalc(g_vel[sys], vel, acc);
+      double z   = (sys == 0) ? g_z_reg : g_z_sma;
+      for(int sd = 0; sd < 2; sd++) {
+         int wi  = sys * 2 + sd;
+         int dir = (sd == 0) ? -1 : 1;
+         if(g_blk[wi] == g_zbar_time) { WatchReset(g_w[wi]); continue; }
+         if(WatchUpdate(g_w[wi], dir, z, ZFloat(dir, g_bar0_fz), vok, vel, acc, now_msc)) {
+            LiveFire(sys, dir, ts, bid, ask);
+            if(SetActive()) return;   // วางชุดแล้ว → ทีละชุด
+         }
+      }
    }
 }
 
-// ชุด S2 (EA จริง): ครั้งเดียวต่อแท่ง, ถือได้ทีละ 1 ไม้ — ครบเวลาแล้วติดตัวกรอง = ทิ้งสัญญาณของแท่งนี้
-void LiveS2Step(datetime now, int ts, double bid, double ask, long msc) {
-   if(!g_en[6] || g_s2.done || !g_s2.ok || now < g_s2_next_try) return;
-   int d = S2Ready(g_s2, msc);
-   if(d == 0 || SysPositions(3) > 0) return;
-   string why = EntryBlockReason(ts, bid, ask);
-   if(why == "" && !TradeAllowed()) why = "ปิด Algo Trading อยู่";
-   if(why != "") { g_s2.done = true; g_last_status = "S2 ครบเวลาแต่ติด: " + why + " → ทิ้งสัญญาณของแท่งนี้"; return; }
-   double zref = (d == -1) ? g_s2.p_zhi : g_s2.p_zlo;
-   double sl, tp, dist;
-   if(!S2Plan(g_s2, d, bid, ask, sl, tp, dist)) {
-      g_s2.done     = true;
-      g_last_status = StringFormat("S2 %s: ระยะ SL %.0f > %.0f จุด → ยกเลิกสัญญาณของแท่งนี้", (d == -1 ? "SELL" : "BUY"), PriceToPts(dist), InpS2_MaxSL_Pts);
-      Print(g_last_status);
-      return;
-   }
-   if(OpenMarketS2(d, bid, ask, sl, tp, zref)) {
-      g_s2.done     = true;
-      g_last_status = StringFormat("เปิด S2 สวนที่ไส้ %s (Lot %.2f) | Z ที่ยอดแท่งก่อน %+.2f", (d == -1 ? "SELL" : "BUY"), NormalizeLot(InpS2_Lot), zref);
-   } else {
-      g_s2_next_try = now + 1;
-      g_last_status = "S2 ส่งคำสั่งไม่สำเร็จ: " + trade.ResultRetcodeDescription();
-   }
-}
-
-// S2 เปิดไปแล้วในแท่งนี้ไหม (เริ่ม EA / ขึ้นแท่งใหม่)
-void S2RestoreDone() {
-   if(g_s2.bar == 0 || !HistorySelect(g_s2.bar, ServerNow() + 60)) return;
-   for(int i = 0; i < HistoryDealsTotal(); i++) {
-      ulong d = HistoryDealGetTicket(i);
-      if(d == 0 || !IsOurDeal(d, DEAL_ENTRY_IN)) continue;
-      if(SysOfComment(HistoryDealGetString(d, DEAL_COMMENT)) == 3 && (datetime)HistoryDealGetInteger(d, DEAL_TIME) >= g_s2.bar) { g_s2.done = true; break; }
-   }
-}
-
-// แท่งนี้วางชุด T2-T4 ไปแล้วไหม (เริ่ม EA / ขึ้นแท่งใหม่): ออเดอร์ Stop ของ EA (รอ / ประวัติ) ที่วางตั้งแต่เปิดแท่ง
+// แท่งนี้วางชุดไปแล้วไหม (เริ่ม EA / ขึ้นแท่งใหม่): ออเดอร์ Stop ของ EA (รอ / ประวัติ) ที่วางตั้งแต่เปิดแท่ง
 void SetBarRestore(datetime bar) {
    for(int i = OrdersTotal() - 1; i >= 0; i--) {
       ulong t = OrderGetTicket(i);
@@ -1380,13 +1040,8 @@ void SetBarRestore(datetime bar) {
    }
 }
 
-// 1 ชุด/แท่ง: แท่งนี้วางชุด T2-T4 ไปแล้ว → ไม่เฝ้า / วางเพิ่ม
+// 1 ชุด/แท่ง: แท่งนี้วางชุดไปแล้ว → ไม่เฝ้า / วางเพิ่ม
 bool SetBarUsed(datetime set_bar, datetime bar) { return g_en[7] && bar > 0 && set_bar == bar; }
-
-bool IsOurDeal(ulong deal, long entry) {
-   return (HistoryDealGetInteger(deal, DEAL_MAGIC) == InpMagic && HistoryDealGetString(deal, DEAL_SYMBOL) == _Symbol &&
-           HistoryDealGetInteger(deal, DEAL_ENTRY) == entry);
-}
 
 // ลบออเดอร์รอทั้งหมดของ EA (why = เหตุผลสำหรับ log)
 void DeletePendings(string why) {
@@ -1399,8 +1054,7 @@ void DeletePendings(string why) {
 }
 
 void CloseAllPositions() {
-   WatchReset(g_wsell);
-   WatchReset(g_wbuy);
+   for(int k = 0; k < 4; k++) WatchReset(g_w[k]);
    DeletePendings("ก่อนตลาดปิดสัปดาห์");
    for(int i = PositionsTotal() - 1; i >= 0; i--) {
       ulong ticket = PositionGetTicket(i);
@@ -1412,49 +1066,18 @@ void CloseAllPositions() {
    }
 }
 
-int PosMonGet(ulong tk, long open_msc, long now_msc, double prof, int sys, int dir, double open_px, double sl, bool is_trend, ulong pos_id) {
+// สถานะไม้ (สร้างเมื่อเห็นไม้ครั้งแรก) — รีสตาร์ท: ประมาณกำไรสูงสุดจากแท่ง M1 ตั้งแต่เข้า
+int PosMonGet(ulong tk, long open_msc, long now_msc, double prof, int dir, double open_px) {
    for(int i = ArraySize(g_pm) - 1; i >= 0; i--) if(g_pm[i].tk == tk) return i;
    int n = ArraySize(g_pm);
    ArrayResize(g_pm, n + 1);
    g_pm[n].tk       = tk;
    g_pm[n].open_msc = open_msc;
-   g_pm[n].mfe      = MathMax(0.0, prof);
+   g_pm[n].mfe      = MathMax(MathMax(0.0, prof), MfeSince(dir, open_px, (datetime)(open_msc / 1000)));
    g_pm[n].mfe_msc  = now_msc;
-   g_pm[n].lock_lv  = 0;
+   g_pm[n].lock     = 0.0;
    g_pm[n].lock_on  = 0;
    g_pm[n].next_try = 0;
-   g_pm[n].sys      = sys;
-   g_pm[n].both     = false;
-   g_pm[n].role     = 0;
-   g_pm[n].want_sl  = 0.0;
-   g_pm[n].close_tk = 0;
-   g_pm[n].last_mod = 0;
-   g_pm[n].mode     = 0;
-   if(sys == 1) {   // บทบาทของขาชุด T2-T4 จากลำดับการเกี่ยวในประวัติ (ทนการรีสตาร์ท)
-      double   opx;
-      ulong    opos;
-      datetime st;
-      int role = SetRoleInfo(pos_id, is_trend, open_msc, opx, opos, st);
-      g_pm[n].role = role;
-      if(role != 0) {
-         double want = opx;
-         if(role == 1) {
-            int sh = iBarShift(_Symbol, InpZ_Timeframe, st, false);
-            want = TrendFlipSL(dir, open_px, (sh >= 0) ? iOpen(_Symbol, InpZ_Timeframe, sh) : 0.0, (sh >= 0) ? iOpen(_Symbol, InpZ_Timeframe, sh + 1) : 0.0, opx);
-            g_pm[n].mode = 1;
-         } else g_pm[n].both = true;
-         g_pm[n].close_tk = opos;
-         // ตั้ง SL ใหม่เฉพาะเมื่อ SL ยังเป็นค่าตอนวางออเดอร์ (รีสตาร์ทหลังตั้ง / ไล่จี้แล้ว = ไม่ทับ)
-         double sl0 = HistoryOrderSelect(pos_id) ? HistoryOrderGetDouble(pos_id, ORDER_SL) : 0.0;
-         if(want > 0.0 && (sl0 <= 0.0 || MathAbs(sl - sl0) < _Point * 0.5)) g_pm[n].want_sl = want;
-         PrintFormat("🔁 #%I64u ชุด T2-T4 %s → SL %s%s", tk,
-                     (role == 1 ? "ขาตามเกี่ยวหลังขาสวน = เทรนด์ตามน้ำ (โหมดวิ่งยาว)" : "ขาสวนเกี่ยวหลังขาตาม (เกราะ 3 ขั้น)"),
-                     DoubleToString(want, _Digits), (g_pm[n].want_sl > 0.0 ? "" : " (SL ถูกแก้ไปแล้ว ไม่ทับ)"));
-      }
-   }
-   // รีสตาร์ท: ประมาณกำไรสูงสุดจากแท่ง M1 ตั้งแต่เข้า → โหมดวิ่งยาวของขาเดี่ยว / T5
-   g_pm[n].mfe = MathMax(g_pm[n].mfe, MfeSince(dir, open_px, (datetime)(open_msc / 1000)));
-   if(g_pm[n].mode == 0 && LongModeDue(sys, g_pm[n].both, g_pm[n].mfe)) g_pm[n].mode = 1;
    return n;
 }
 
@@ -1469,40 +1092,11 @@ double MfeSince(int dir, double open_px, datetime opened) {
    return MathMax(0.0, open_px - v[ArrayMinimum(v)]);
 }
 
-// ขาชุด T2-T4 นี้ อีกฝั่งเคยถูกเกี่ยวไหม: หาดีลเปิดของ EA ชนิดตรงข้าม ที่ออเดอร์วางพร้อมกัน (±5 วิ)
-// บทบาทของขาชุด T2-T4: อีกขาของชุดเดียวกัน (ออเดอร์วางพร้อมกัน ±5 วิ) ถูกเกี่ยวก่อนขานี้ไหม (ยังถือ / ปิดแล้ว ก็นับ)
-//   คืน 0 = ขาเดี่ยว / 1 = ขาตามที่เกี่ยวหลังขาสวน / 2 = ขาสวนที่เกี่ยวหลังขาตาม
-//   other_px = ราคา Stop ของอีกขา, other_pos = ตั๋วไม้ของอีกขา, setup_t = เวลาวางชุด
-int SetRoleInfo(ulong pos_id, bool is_trend, long my_msc, double &other_px, ulong &other_pos, datetime &setup_t) {
-   other_px = 0.0; other_pos = 0; setup_t = 0;
-   if(!HistoryOrderSelect(pos_id)) return 0;
-   long setup = HistoryOrderGetInteger(pos_id, ORDER_TIME_SETUP);
-   setup_t = (datetime)setup;
-   if(!HistorySelect((datetime)(setup - 10), ServerNow() + 60)) return 0;
-   for(int i = 0; i < HistoryDealsTotal(); i++) {
-      ulong d = HistoryDealGetTicket(i);
-      if(d == 0 || !IsOurDeal(d, DEAL_ENTRY_IN)) continue;
-      string c = HistoryDealGetString(d, DEAL_COMMENT);
-      if(SysOfComment(c) != 1 || ((StringFind(c, " F ") >= 0) == is_trend)) continue;
-      ulong o = (ulong)HistoryDealGetInteger(d, DEAL_ORDER);
-      if(o == pos_id || !HistoryOrderSelect(o)) continue;
-      if(MathAbs(HistoryOrderGetInteger(o, ORDER_TIME_SETUP) - setup) > 5) continue;
-      long dm = HistoryDealGetInteger(d, DEAL_TIME_MSC);
-      if(dm > my_msc || (dm == my_msc && o > pos_id)) continue;   // อีกขาเกี่ยวทีหลัง → ขานี้คือขาแรก
-      other_px  = HistoryOrderGetDouble(o, ORDER_PRICE_OPEN);
-      other_pos = (ulong)HistoryDealGetInteger(d, DEAL_POSITION_ID);
-      return is_trend ? 1 : 2;
-   }
-   return 0;
-}
-
 void PosMonPrune() {
    int n = ArraySize(g_pm), w = 0;
    for(int i = 0; i < n; i++) if(PositionSelectByTicket(g_pm[i].tk)) g_pm[w++] = g_pm[i];
    if(w != n) ArrayResize(g_pm, w);
 }
-
-// ช่วงร้อน = กำลังเฝ้าสัญญาณ → ข้ามงานแสดงผลหนัก ให้ส่งคำสั่งได้ทันที
 
 // เวลาตอนนี้ (msc, นาฬิกาเซิร์ฟเวอร์): เวลา tick ล่าสุด + เวลาที่ผ่านไปตามนาฬิกาในเครื่อง — แม่นแม้ tick ห่าง
 long NowMsc() {
@@ -1510,126 +1104,65 @@ long NowMsc() {
    if(g_last_tick_msc <= 0) return srv;
    return MathMax(g_last_tick_msc + (long)(GetTickCount() - g_tick_local), srv);
 }
+
+// ช่วงร้อน = กำลังเฝ้าสัญญาณ → ข้ามงานแสดงผลหนัก ให้ส่งคำสั่งได้ทันที
 bool LiveHot() {
-   return (g_wsell.active || g_wbuy.active || g_s2.sb[0] || g_s2.sb[1] || g_t5_pend_dir != 0);
-}
-
-// เวลาตัดจบของไม้ที่เปิดเวลา opened: ปิดแท่งที่ InpExitBars หลังแท่งที่ถูกเกี่ยว (= เวลาเปิดของแท่งถัดไป)
-datetime ExitTimeOf(datetime opened) { return ExitTimeOfN(opened, InpExitBars); }
-
-// เวลาตัดจบเมื่อถือ bars แท่งหลังแท่งที่ถูกเกี่ยว (โหมดวิ่งยาวใช้ InpLongExitBars)
-datetime ExitTimeOfN(datetime opened, int bars) {
-   return BarStartOf(opened) + (datetime)((long)(bars + 1) * PeriodSeconds(InpZ_Timeframe));
+   for(int k = 0; k < 4; k++) if(g_w[k].active) return true;
+   return false;
 }
 
 // เรียกทุก Tick และทุก 200 ms:
-//   1) ออเดอร์รอ: ครบ InpStopExpire_Min นาที / เข้าช่วงห้ามเข้าก่อนปิดสัปดาห์ → ยกเลิก
-//   2) ไม้ที่ถือ: ตัดจบตามเวลา → เกราะกำไร 3 ขั้น (5,000 → +1,500 / 10,000 → +5,000 / 20,000 → +10,000)
+//   1) ไม้ที่ถือ: กำไรสูงสุด → โล่ไล่จี้ (1,500 → ล็อก +500, ทุก +500, สูงสุด +3,000) | กำไรสูงสุดถึง 1,500 → ยกเลิก Stop อีกฝั่ง
+//   2) ออเดอร์รอ: ครบอายุ / ช่วงห้ามเข้าก่อนปิดสัปดาห์ / อีกฝั่งกำไรถึง 1,500 → ยกเลิก
 void ManageOrders(datetime now, int ts, long now_msc) {
-   // 1) ออเดอร์รอ: ครบอายุ / ช่วงห้ามเข้าก่อนปิดสัปดาห์ → ยกเลิก
-   if(now >= g_del_retry) {
-      for(int i = OrdersTotal() - 1; i >= 0; i--) {
-         ulong ticket = OrderGetTicket(i);
-         if(ticket == 0 || !IsOurOrder()) continue;
-         datetime setup   = (datetime)OrderGetInteger(ORDER_TIME_SETUP);
-         bool     expired = (now >= setup + (datetime)(InpStopExpire_Min * 60));
-         if(!expired && ts != TS_WAIT_CLOSE && ts != TS_CLOSING) continue;
-         if(trade.OrderDelete(ticket))
-            PrintFormat("🗑️ ยกเลิกออเดอร์รอ #%I64u (%s)", ticket, (expired ? StringFormat("ครบ %d นาทียังไม่ถูกเกี่ยว", InpStopExpire_Min) : "ช่วงห้ามเข้าก่อนปิดสัปดาห์"));
-         else {
-            g_del_retry = now + 1;
-            PrintFormat("❌ ยกเลิกออเดอร์รอ #%I64u ไม่สำเร็จ: %u %s (จะลองใหม่)", ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription());
-         }
-      }
-   }
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    if(bid <= 0.0 || ask <= 0.0) return;
    double stops  = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL)  * _Point;
    double freeze = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_FREEZE_LEVEL) * _Point;
+   bool   cancel_other = false;
    PosMonPrune();
-
-   // 2) ไม้ที่ถือ: กำไรสูงสุด → (S2 = TP / SL ที่โบรกเท่านั้น) → SL ขาที่ 2 → โหมดวิ่งยาว → ตัดจบตามเวลา → เกราะ / ไล่จี้
    for(int i = PositionsTotal() - 1; i >= 0; i--) {
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0 || !IsOurPosition()) continue;
-      int      dir    = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? 1 : -1;
-      double   open   = PositionGetDouble(POSITION_PRICE_OPEN);
-      double   sl     = PositionGetDouble(POSITION_SL);
-      double   tp     = PositionGetDouble(POSITION_TP);
-      datetime opened = (datetime)PositionGetInteger(POSITION_TIME);
-      string   cmt    = PositionGetString(POSITION_COMMENT);
-      int      sys    = SysOfComment(cmt);
-      double   prof   = (dir == 1) ? (bid - open) : (open - ask);
-      string   kind   = KindFromComment(cmt);
-      int      k      = PosMonGet(ticket, PositionGetInteger(POSITION_TIME_MSC), now_msc, prof, sys, dir, open, sl, (StringFind(cmt, " F ") >= 0),
-                                  (ulong)PositionGetInteger(POSITION_IDENTIFIER));
+      int    dir  = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? 1 : -1;
+      double open = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl   = PositionGetDouble(POSITION_SL);
+      double tp   = PositionGetDouble(POSITION_TP);
+      double prof = (dir == 1) ? (bid - open) : (open - ask);
+      string kind = KindFromComment(PositionGetString(POSITION_COMMENT));
+      int    k    = PosMonGet(ticket, PositionGetInteger(POSITION_TIME_MSC), now_msc, prof, dir, open);
       if(prof > g_pm[k].mfe) { g_pm[k].mfe = prof; g_pm[k].mfe_msc = now_msc; }
-      if(sys == 3) continue;                       // S2: TP / SL ที่โบรกเท่านั้น
-      if(now_msc < g_pm[k].next_try) continue;
-      if(!PositionSelectByTicket(ticket)) continue;   // PosMonGet อาจเปลี่ยนการเลือกประวัติ → เลือกไม้ใหม่
-
-      if(g_pm[k].close_tk != 0) {   // ขาแรกของชุดยังถืออยู่ → ปิดทันที
-         ulong ct = g_pm[k].close_tk;
-         if(PositionSelectByTicket(ct)) {
-            if(trade.PositionClose(ct)) PrintFormat("🔁 ปิดขาแรก #%I64u (ขาที่ 2 #%I64u ถูกเกี่ยว)", ct, ticket);
-            else { g_pm[k].next_try = now_msc + 300; PrintFormat("❌ ปิดขาแรก #%I64u ไม่สำเร็จ: %u %s (จะลองใหม่)", ct, trade.ResultRetcode(), trade.ResultRetcodeDescription()); continue; }
-         }
-         g_pm[k].close_tk = 0;
-         if(!PositionSelectByTicket(ticket)) continue;
-      }
-      if(g_pm[k].want_sl > 0.0) {   // ขาที่ 2: SL ใหม่ (ราคาเปิดแท่ง / ราคา Stop ของขาแรก)
-         double want = ND(g_pm[k].want_sl);
-         if(MathAbs(want - sl) < _Point * 0.5) { g_pm[k].want_sl = 0.0; }
-         else if(dir == 1 ? (bid <= want) : (ask >= want)) {          // ราคาเลย SL ไปแล้ว → ปิดเลย
-            if(trade.PositionClose(ticket)) { PrintFormat("🔁 #%I64u ขาที่ 2 ราคาเลย SL ใหม่ไปแล้ว → ปิด", ticket); continue; }
-            g_pm[k].next_try = now_msc + 300; continue;
-         }
-         else if(dir == 1 ? (bid - want >= stops) : (want - ask >= stops)) {
-            if(trade.PositionModify(ticket, want, tp)) { g_pm[k].want_sl = 0.0; sl = want; PrintFormat("🔁 #%I64u ขาที่ 2: SL → %s", ticket, DoubleToString(want, _Digits)); }
-            else { g_pm[k].next_try = now_msc + 500; continue; }
-         }
-      }
-      if(g_pm[k].mode == 0 && LongModeDue(sys, g_pm[k].both, g_pm[k].mfe)) {   // โหมดวิ่งยาว
-         g_pm[k].mode = 1;
-         g_last_status = StringFormat("🏃 #%I64u (%s) กำไรสูงสุด %.0f → โหมดวิ่งยาว: ตัดจบ %d แท่ง, ไล่จี้ห่าง %.0f เมื่อกำไรถึง %.0f (ไม่ใช้เกราะ)",
-                                      ticket, kind, PriceToPts(g_pm[k].mfe), InpLongExitBars, InpLongTrail_Pts, InpLongTrailStart_Pts);
-         Print(g_last_status);
-         if(sys == 1) DeletePendings("ขาที่ถูกเกี่ยวเข้าโหมดวิ่งยาว");
-      }
-
-      if(now >= ExitTimeOfN(opened, (g_pm[k].mode == 1) ? InpLongExitBars : InpExitBars)) {   // ตัดจบตามเวลา
-         double pusd = PositionGetDouble(POSITION_PROFIT);
-         if(trade.PositionClose(ticket)) {
-            g_last_status = StringFormat("⏱️ #%I64u (%s) ตัดจบ ครบ %d แท่งหลังแท่งที่ถูกเกี่ยว | $%+.2f", ticket, kind,
-                                         (g_pm[k].mode == 1) ? InpLongExitBars : InpExitBars, pusd);
-            Print(g_last_status);
-         } else {
-            g_pm[k].next_try = now_msc + 300;
-            PrintFormat("❌ ตัดจบ #%I64u ไม่สำเร็จ: %u %s (จะลองใหม่)", ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription());
-         }
-         continue;
-      }
-
-      if(g_pm[k].mode == 0 && LongEligible(sys, g_pm[k].both)) continue;   // ไม้ที่เข้าเงื่อนไขวิ่งยาว: ไม่ใช้เกราะ 3 ขั้น
-      int    lv;
-      double target = ShieldSL(dir, open, g_pm[k].mfe, bid, ask, g_pm[k].mode, lv);   // เกราะ (ขาสวนหลังขาตาม) / ไล่จี้ (วิ่งยาว)
-      if(lv == 0) continue;
-      target = ND(target);
+      if(InpTrailStart_Pts > 0.0 && g_pm[k].mfe >= PtsToPrice(InpTrailStart_Pts)) cancel_other = true;
+      if(now_msc < g_pm[k].next_try || !PositionSelectByTicket(ticket)) continue;
+      double lock = TrailLock(g_pm[k].mfe);
+      if(lock == 0.0) continue;
+      double target = ND(open + dir * lock);
       if(!SLBetter(dir, target, sl)) continue;
-      if(lv == 4 && (now_msc - g_pm[k].last_mod < 1000 || !SLBetter(dir, target, sl + dir * PtsToPrice(InpTrailStep_Pts) - dir * _Point))) continue;
       if(dir == 1 ? (bid - target < stops) : (target - ask < stops)) continue;          // Stops Level → รอ tick ถัดไป
       if(sl > 0.0 && (dir == 1 ? (bid - sl <= freeze) : (sl - ask <= freeze))) continue; // Freeze Level
       if(trade.PositionModify(ticket, target, tp)) {
          if(g_pm[k].lock_on == 0) g_pm[k].lock_on = now_msc;
-         if(lv != g_pm[k].lock_lv)
-            PrintFormat("🛡️ #%I64u (%s) %s: กำไรสูงสุด %.0f → SL %s (ทุน %+.0f จุด, หลังเข้า %s)", ticket, kind,
-                        (lv == 4 ? "ไล่จี้" : "เกราะขั้น " + IntegerToString(lv)), PriceToPts(g_pm[k].mfe), DoubleToString(target, _Digits),
-                        dir * PriceToPts(target - open), ShortSec((now_msc - g_pm[k].open_msc) / 1000));
-         g_pm[k].lock_lv  = MathMax(g_pm[k].lock_lv, lv);
-         g_pm[k].last_mod = now_msc;
+         g_pm[k].lock = lock;
+         PrintFormat("🛡️ #%I64u (%s) โล่: กำไรสูงสุด %.0f → SL %s (ล็อก %+.0f จุด, หลังเข้า %s)", ticket, kind, PriceToPts(g_pm[k].mfe),
+                     DoubleToString(target, _Digits), PriceToPts(lock), ShortSec((now_msc - g_pm[k].open_msc) / 1000));
       } else {
          g_pm[k].next_try = now_msc + 500;
-         PrintFormat("⚠️ ขยับ SL #%I64u ไม่สำเร็จ: %u %s (จะลองใหม่)", ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription());
+         PrintFormat("⚠️ ขยับโล่ #%I64u ไม่สำเร็จ: %u %s (จะลองใหม่)", ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription());
+      }
+   }
+   if(now < g_del_retry) return;
+   for(int i = OrdersTotal() - 1; i >= 0; i--) {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket == 0 || !IsOurOrder()) continue;
+      datetime setup   = (datetime)OrderGetInteger(ORDER_TIME_SETUP);
+      bool     expired = (now >= setup + (datetime)(InpStopExpire_Min * 60));
+      if(!expired && !cancel_other && ts != TS_WAIT_CLOSE && ts != TS_CLOSING) continue;
+      string why = cancel_other ? StringFormat("อีกฝั่งกำไรถึง %.0f จุด", InpTrailStart_Pts)
+                 : (expired ? StringFormat("ครบ %d นาทียังไม่ถูกเกี่ยว", InpStopExpire_Min) : "ช่วงห้ามเข้าก่อนปิดสัปดาห์");
+      if(trade.OrderDelete(ticket)) PrintFormat("🗑️ ยกเลิกออเดอร์รอ #%I64u (%s)", ticket, why);
+      else {
+         g_del_retry = now + 1;
+         PrintFormat("❌ ยกเลิกออเดอร์รอ #%I64u ไม่สำเร็จ: %u %s (จะลองใหม่)", ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription());
       }
    }
 }
@@ -1638,7 +1171,6 @@ void ManageOrders(datetime now, int ts, long now_msc) {
 // ⏱️ สถิติ tick ของแท่ง (ใช้ร่วมกันทั้ง EA จริงและ Tick Replay)
 //   1) ความเร็ว: เริ่มจับเมื่อ Z ตัวใดตัวหนึ่ง (ตัวที่สูงกว่า) ตัดขึ้นผ่าน InpSpeedFromZ ครั้งล่าสุดในแท่ง
 //      → วินาทีที่แตะ T2 / T3 / T4 ครั้งแรก, แท่งเปิดมาเกินอยู่แล้ว = นับจากเวลาเปิดแท่ง (star)
-//   2) K2: จำนวนครั้งที่ราคาทำยอดใหม่ของแท่ง ภายใน InpK2_Window_Sec ก่อนยอดล่าสุด (กระชาก = ทำยอดใหม่ถี่)
 //====================================================================
 double SpeedLevel(int k) { return (k == 0) ? InpT2_Z : (k == 1 ? InpT3_Z : InpT4_Z); }
 
@@ -1649,7 +1181,7 @@ void SpeedReset(ZSpeed &sp) {
 
 void SideStatReset(SideStat &st) {
    SpeedReset(st.sp);
-   st.peak_z = -99.0; st.k2 = 0; st.k2_max = 0; st.ext_px = 0.0;
+   st.peak_z = -99.0;
 }
 
 void BarSpeedReset(BarSpeed &b, datetime bar) {
@@ -1660,7 +1192,6 @@ void BarSpeedReset(BarSpeed &b, datetime bar) {
 
 void TrackerReset(SpeedTracker &k) {
    BarSpeedReset(k.cur, 0);
-   for(int s = 0; s < 2; s++) { k.tr[s].head = 0; k.tr[s].cnt = 0; }
 }
 
 // a = Z ในทิศของการกระชากของฝั่งนี้, fresh = เห็น tick ตั้งแต่เปิดแท่ง (ไม่ใช่เริ่มกลางแท่ง)
@@ -1687,38 +1218,25 @@ double SpeedRate(const ZSpeed &sp, int k) {
    return (SpeedLevel(k) - sp.z0) / MathMax(1, sp.sec[k]);
 }
 
-// tick หนึ่งของฝั่งหนึ่ง: g = +1 SELL / −1 BUY
-void SideTick(SideStat &st, SideTrack &tr, double g, double zr, double zs, double bid, long msc, long open_msc, bool fresh) {
+// tick หนึ่งของฝั่งหนึ่ง: g = +1 SELL / −1 BUY → ความเร็ว + Z สูงสุดของแท่ง
+void SideTick(SideStat &st, double g, double zr, double zs, long msc, long open_msc, bool fresh) {
    double ac = MathMax(g * zr, g * zs);
    SpeedTick(st.sp, ac, msc, open_msc, fresh);
    if(ac > st.peak_z) st.peak_z = ac;
-
-   // ยอดราคาของแท่ง + K2 (เวลาที่ทำยอดใหม่ เก็บในวงแหวน ตัดอันที่เก่ากว่าหน้าต่างทิ้ง)
-   bool new_ext = (st.ext_px <= 0.0) || (g > 0.0 ? bid > st.ext_px : bid < st.ext_px);
-   if(!new_ext) return;
-   st.ext_px  = bid;
-   tr.ring[(tr.head + tr.cnt) % K2_RING] = msc;
-   if(tr.cnt < K2_RING) tr.cnt++;
-   else tr.head = (tr.head + 1) % K2_RING;
-   long win = (long)InpK2_Window_Sec * 1000;
-   while(tr.cnt > 0 && tr.ring[tr.head] < msc - win) { tr.head = (tr.head + 1) % K2_RING; tr.cnt--; }
-   st.k2 = tr.cnt;
-   if(tr.cnt > st.k2_max) st.k2_max = tr.cnt;
 }
 
 // อัปเดตตัวติดตามด้วย tick หนึ่ง (zr / zs = Z สด) — ขึ้นแท่งใหม่ → เก็บแท่งเดิมลงประวัติ
-void TrackTick(SpeedTracker &k, double zr, double zs, double bid, long msc) {
+void TrackTick(SpeedTracker &k, double zr, double zs, long msc) {
    datetime bar = BarStartOf((datetime)(msc / 1000));
    if(bar != k.cur.bar) {
       bool fresh = (k.cur.bar != 0);   // เห็นแท่งก่อนหน้าแล้ว = tick แรกของแท่งนี้คือต้นแท่ง
       if(k.cur.bar != 0) SpeedStore(k.cur);
       BarSpeedReset(k.cur, bar);
       k.cur.fresh = fresh;
-      for(int s = 0; s < 2; s++) { k.tr[s].head = 0; k.tr[s].cnt = 0; }   // K2 นับยอดใหม่ของแท่งนี้
    }
    long open_msc = (long)bar * 1000;
-   SideTick(k.cur.sd[0], k.tr[0],  1.0, zr, zs, bid, msc, open_msc, k.cur.fresh);
-   SideTick(k.cur.sd[1], k.tr[1], -1.0, zr, zs, bid, msc, open_msc, k.cur.fresh);
+   SideTick(k.cur.sd[0],  1.0, zr, zs, msc, open_msc, k.cur.fresh);
+   SideTick(k.cur.sd[1], -1.0, zr, zs, msc, open_msc, k.cur.fresh);
 }
 
 int SpeedFind(datetime bar) {
@@ -1862,16 +1380,13 @@ void EnsureBarText(string name, datetime t, double price, bool up, color clr, bo
    if((color)ObjectGetInteger(0, name, OBJPROP_COLOR) != clr) ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
 }
 
-// แถวที่ 2 ของป้าย: "เร็ว 12วิ · K2 7"
+// แถวที่ 2 ของป้าย: "เร็ว 12วิ"
 string BarInfoText(int side, bool has, const SideStat &st) {
-   if(!has) return "";
-   string s = "";
-   if(st.sp.sec[0] >= 0) s += "เร็ว " + SpeedCell(st.sp, 0);
-   if(st.k2 > 0)         s += (s == "" ? "" : " · ") + "K2 " + IntegerToString(st.k2);
-   return s;
+   if(!has || st.sp.sec[0] < 0) return "";
+   return "เร็ว " + SpeedCell(st.sp, 0);
 }
 
-// วาด/ลบป้าย Z ของแท่ง — แถว 1 (ติดแท่ง): Z_reg / Z_SMA / Z_float, แถว 2: เร็ว / K2
+// วาด/ลบป้าย Z ของแท่ง — แถว 1 (ติดแท่ง): Z_reg / Z_SMA / Z_float, แถว 2: เร็ว
 void SetBarZLabels(const BarView &v) {
    double off = PtsToPrice(InpBarZOffset_Pts);
    string ts  = IntegerToString((long)v.t);
@@ -1904,7 +1419,7 @@ void SetBarZLabels(const BarView &v) {
       if(has) st = bs.sd[side];
       else    SideStatReset(st);
       if(has)
-         tip += StringFormat("\nเร็ว (Z ตัวใดก็ได้ จาก %.1f) → %s | K2 %d (สูงสุด %d)", InpSpeedFromZ, SpeedLong(st.sp), st.k2, st.k2_max);
+         tip += StringFormat("\nเร็ว (Z ตัวใดก็ได้ จาก %.1f) → %s", InpSpeedFromZ, SpeedLong(st.sp));
       tip += "\nชี้เมาส์ที่แท่งเพื่อดูรายละเอียดทั้งหมด (มุมซ้ายล่าง)";
       ObjectSetString(0, name, OBJPROP_TOOLTIP, tip);
 
@@ -2196,54 +1711,42 @@ void UpdateEntryMarks() {
 
 //====================================================================
 // 🧪 TICK REPLAY — เล่นซ้ำ tick จริงด้วยกติกาเดียวกับ EA
-//   (ชุด T2-T4 Stop 2 ขา / ชุด T5 เปิดแท่งใหม่ / ชุด S2 สวนที่ไส้ / เวลาตลาด / สเปรด / ตัดจบ 2 แท่ง / เกราะ 3 ขั้น / ปิดสุดสัปดาห์)
+//   (REG / SMA / ความเร็ว Z ถึง 0 / ทีละชุด / เวลาตลาด / สเปรด / SL ราคา Stop อีกฝั่ง / โล่ไล่จี้ / TP / ปิดสุดสัปดาห์)
 //====================================================================
 #define RX_OPEN   0   // ถูกเกี่ยวแล้ว ถืออยู่
-#define RX_TIME   1   // ตัดจบตามเวลา
-#define RX_SL     2
-#define RX_WEEK   3   // บังคับปิดก่อนตลาดปิดสัปดาห์
-#define RX_PEND   4   // ออเดอร์รอ (ยังไม่ถูกเกี่ยว)
-#define RX_EXP    5   // ไม่ถูกเกี่ยวจนครบอายุ → ยกเลิก
-#define RX_LOCK   6   // ชน SL ที่เกราะกำไรขยับแล้ว
-#define RX_FLIP   7   // ชุด T2-T4 ถูกเกี่ยวทั้ง 2 ขา → ปิดขาแรก (v14.90)
-#define RX_TRAIL  8   // ชนโล่ไล่จี้ (โหมดวิ่งยาว)
-#define RX_TP     9   // ถึง TP (S2)
+#define RX_SL     1   // ชน SL (ราคา Stop อีกฝั่ง)
+#define RX_TRAIL  2   // ชน SL ที่โล่ขยับแล้ว
+#define RX_TP     3   // ถึง TP
+#define RX_WEEK   4   // บังคับปิดก่อนตลาดปิดสัปดาห์
+#define RX_PEND   5   // ออเดอร์รอ (ยังไม่ถูกเกี่ยว)
+#define RX_EXP    6   // ไม่ถูกเกี่ยวจนครบอายุ / ช่วงห้ามเข้าก่อนปิดสัปดาห์ → ยกเลิก
+#define RX_CXL    7   // ยกเลิกเพราะอีกฝั่งกำไรถึง InpTrailStart_Pts
 
 // ไม้จำลอง 1 ขา (ชุดละ 2 ขา: kind 0 = สวนกลับ / 1 = ตามน้ำ)
 struct RTrade {
    int      set_id;        // รหัสชุด (สัญญาณเดียวกัน)
-   int      kind;          // 0 = สวน (Stop) / 1 = ตาม (Stop) / 2 = T5 สวน (Market) / 3 = S2 สวนที่ไส้ (Market)
-   int      sl_mode;       // ที่มาของ SL (SLM_*)
+   int      sys;           // 0 = REG / 1 = SMA
+   int      kind;          // 0 = สวน / 1 = ตาม
    int      sig_dir;       // ทิศของฝั่งสวน (−1 = สัญญาณ SELL จาก Z ขึ้น / +1 = สัญญาณ BUY)
    long     msc_sig;       // เวลาสัญญาณ (วางออเดอร์)
    double   p_order;       // ราคา Stop
-   long     exp_msc;       // ยกเลิกถ้ายังไม่ถูกเกี่ยวเมื่อถึงเวลานี้ (จบแท่งสัญญาณ / ช่วงห้ามเข้าก่อนปิดสัปดาห์)
-   long     exit_msc;      // ตัดจบตามเวลา (หลังถูกเกี่ยว)
+   long     exp_msc;       // ยกเลิกถ้ายังไม่ถูกเกี่ยวเมื่อถึงเวลานี้
    long     msc_in;
    int      dir;
-   int      stage;         // ระดับที่ยิง (2-5, S2 = 0)
-   int      max_tier;      // ระดับลึกสุดระหว่างเฝ้า
+   int      stage;         // ระดับที่ยิง (2-4)
    double   lot;
-   double   p_in, sl, tp;
-   double   zr, zs, ext_r, ext_s;
+   double   p_in, sl, sl0, tp;
+   double   z_sig, ext, v_sig, a_sig;   // Z / Z สุดขั้ว / ความเร็ว / ความเร่ง ของระบบตอนสัญญาณ (ทิศกระชาก)
+   double   z_float;       // แท่งลอยตัว (+ = ทิศของการกระชาก)
    double   mfe, mae;      // กำไรสูงสุด / ติดลบสูงสุดระหว่างถือ (ราคา)
-   long     mfe_msc;       // เวลาที่ทำกำไรสูงสุด
-   int      lock_lv;       // ขั้นเกราะที่ขยับ SL แล้ว (0 = ยัง)
-   long     lock_on_msc;   // เวลาที่เกราะขยับ SL ครั้งแรก (0 = ยัง)
-   int      mode;          // 0 = ปกติ / 1 = วิ่งยาว (T2-T4 เกี่ยวฝั่งเดียว / T5)
-   bool     both;          // T2-T4: ขาสวนที่ถูกเกี่ยวหลังขาตาม (ใช้เกราะ 3 ขั้น)
-   int      role;          // T2-T4: 0 = ขาเดี่ยว / 1 = ขาตามที่เกี่ยวหลังขาสวน / 2 = ขาสวนที่เกี่ยวหลังขาตาม
-   double   bar_open, bar_open1;   // ราคาเปิดแท่งสัญญาณ / แท่งก่อนหน้า (SL ของขาตามหลังขาสวน)
-   long     last_mod;      // ขยับ SL ไล่จี้ล่าสุด (msc)
-   double   sl0;           // SL ตอนเปิดไม้ (ก่อนขยับโล่)
-   double   peak;          // High (SELL) / Low (BUY) ของแท่ง ณ ตอนเปิดไม้ ที่ใช้วาง SL
+   long     mfe_msc;
+   double   lock;          // ระยะล็อกของโล่ (ราคา, 0 = ยัง)
+   long     lock_on_msc;   // เวลาที่โล่ขยับ SL ครั้งแรก
    int      bar_seq;       // ไม้ลำดับที่เท่าไหร่ของแท่ง (ทุกฝั่ง)
-   double   z_float;                      // แท่งลอยตัว: ราคาเปิด เทียบ SMA ตอนเปิดแท่ง ÷ SD20 (+ = ทิศของการกระชาก)
-   SideStat ss;                           // สถิติ tick ของแท่ง ณ ตอนสัญญาณ (ฝั่งกระชาก): ความเร็ว / K2
-   bool     ss_ok;                        // มีข้อมูล tick ของแท่งนี้
-   double   zb[6];                        // Z ของแท่งจนถึงตอนสัญญาณ: Z_reg เปิด / สูง / ต่ำ, Z_SMA เปิด / สูง / ต่ำ
-   // ระยะกำไรระหว่างถือ (ราคา): ต่ำสุด = mae, สูงสุด = mfe, เฉลี่ยถ่วงตามเวลา = pa_sum / pa_ms
-   double   pa_sum, pa_ms, pa_fav;
+   SideStat ss;            // สถิติ tick ของแท่ง ณ ตอนสัญญาณ (ฝั่งกระชาก): ความเร็ว
+   bool     ss_ok;
+   double   zb[6];         // Z ของแท่งจนถึงตอนสัญญาณ: Z_reg เปิด / สูง / ต่ำ, Z_SMA เปิด / สูง / ต่ำ
+   double   pa_sum, pa_ms, pa_fav;   // ระยะกำไรเฉลี่ยถ่วงตามเวลา
    long     pa_msc;
    datetime force_close;
    long     msc_out;
@@ -2274,22 +1777,15 @@ int        g_rp_b         = -1;
 datetime   g_rp_bar_t     = 0;
 ZCache     g_rp_zc;
 bool       g_rp_bar_chg   = false;
-double     g_rp_hi        = 0.0;     // High / Low ของแท่งปัจจุบัน (จาก tick ที่เล่นมาแล้ว) สำหรับวาง SL
+double     g_rp_hi        = 0.0;     // High / Low ของแท่งปัจจุบัน (จาก tick ที่เล่นมาแล้ว)
 double     g_rp_lo        = 0.0;
-WatchState g_rp_ws;
-WatchState g_rp_wb;
-int        g_t5_leg       = -1;      // index ใน g_rt ของไม้ T5 ที่ถืออยู่ (−1 = ไม่มี)
-int        g_s2_leg       = -1;      // index ใน g_rt ของไม้ S2 ที่ถืออยู่ (−1 = ไม่มี)
-S2State    g_rp_s2;                  // S2 ของแท่งที่กำลังเล่น
-datetime   g_rp_set_bar   = 0;       // แท่งที่วางชุด T2-T4 ล่าสุด (Tick Replay)
-int        g_rp_t5_cur    = 0;       // T5: แท่งที่กำลังเล่นแตะ > T5 แล้ว (ทิศของไม้สวน)
-double     g_rp_t5_cur_z  = 0.0;
-int        g_rp_t5_pend   = 0;       // T5: รอเปิดในแท่งนี้ (จากแท่งก่อน)
-double     g_rp_t5_pend_z = 0.0;
-long       g_rp_t5_until  = 0;       // T5: ลองเปิดได้ถึงเวลานี้ (msc)
+WatchState g_rp_w[4];                // เฝ้า: index = ระบบ × 2 + ฝั่ง
+VelState   g_rp_vel[2];              // ตัวอย่าง Z รายวินาทีของ REG / SMA
+datetime   g_rp_blk[4];              // แท่งที่ระบบ / ฝั่งนี้ติดตัวกรอง
+datetime   g_rp_set_bar   = 0;       // แท่งที่วางชุดล่าสุด (Tick Replay)
 int        g_rp_csv_rows  = -1;      // จำนวนไม้ที่เขียนลง CSV ล่าสุด
 double     g_rp_bid = 0.0, g_rp_ask = 0.0, g_rp_zr = 0.0, g_rp_zs = 0.0;
-double     g_rp_fz        = 0.0;     // Z_float ของแท่งที่กำลังเล่น (ราคาเปิด เทียบ SMA ตอนเปิดแท่ง, + = เหนือ SMA)
+double     g_rp_fz        = 0.0;     // Z_float ของแท่งที่กำลังเล่น
 long       g_rp_msc       = 0;
 bool       g_rp_have      = false;
 bool       g_rp_init      = false;
@@ -2299,10 +1795,10 @@ int        g_rp_retry     = 0;
 MqlTick    g_rp_buf[];               // tick ของช่วงที่โหลดแล้ว รอเล่น (เล่นทีละส่วนตามงบเวลา)
 int        g_rp_buf_i     = 0;
 int        g_rp_buf_n     = 0;
-long       g_rp_buf_to    = 0;       // ปลายช่วงของบัฟเฟอร์ปัจจุบัน (msc)
-long       g_rp_fail_cur  = -1;      // ช่วงที่กำลังดึง tick ไม่สำเร็จ (cursor) / เริ่มไม่สำเร็จเมื่อ (GetTickCount)
+long       g_rp_buf_to    = 0;
+long       g_rp_fail_cur  = -1;
 uint       g_rp_fail_ms   = 0;
-int        g_rp_skip_n    = 0;       // จำนวนช่วงที่ข้ามเพราะดึง tick ไม่สำเร็จเกิน RP_SKIP_SEC
+int        g_rp_skip_n    = 0;
 string     g_rp_skip_txt  = "";
 long       g_rp_ticks     = 0;
 string     g_rp_status    = "ยังไม่เริ่ม";
@@ -2315,10 +1811,8 @@ void ReplayReset() {
    g_set_on = false; g_set_leg[0] = -1; g_set_leg[1] = -1; g_set_n = 0; g_set_csv_rows = -1; g_rb_drawn = 0;
    TrackerReset(g_trk_rp);
    g_rp_b = -1; g_rp_bar_t = 0; g_rp_zc.ok = false; g_rp_bar_chg = false; g_rp_hi = 0.0; g_rp_lo = 0.0;
-   WatchReset(g_rp_ws); WatchReset(g_rp_wb);
-   g_t5_leg = -1; g_s2_leg = -1;
-   S2Clear(g_rp_s2);
-   g_rp_t5_cur = 0; g_rp_t5_cur_z = 0.0; g_rp_t5_pend = 0; g_rp_t5_pend_z = 0.0; g_rp_t5_until = 0;
+   for(int k = 0; k < 4; k++) { WatchReset(g_rp_w[k]); g_rp_blk[k] = 0; }
+   VelReset(g_rp_vel[0]); VelReset(g_rp_vel[1]);
    g_rp_set_bar = 0;
    g_rp_csv_rows = -1;
    g_rp_bid = 0.0; g_rp_ask = 0.0; g_rp_zr = 0.0; g_rp_zs = 0.0;
@@ -2336,8 +1830,7 @@ bool ReplayLoadRates() {
    return (got > InpZ_Period + 3);
 }
 
-
-// เข้าแท่งใหม่ (TF ของ Z): สร้างแคช Z
+// เข้าแท่งใหม่ (TF ของ Z): สร้างแคช Z + ล้างตัวอย่างความเร็ว (Z ของแท่งใหม่คิดจากชุดแท่งใหม่)
 void ReplayEnterBar(int b) {
    g_rp_b = b;
    if(g_rr[b].time == g_rp_bar_t) return;
@@ -2346,24 +1839,17 @@ void ReplayEnterBar(int b) {
    g_rp_zc.ok = false;
    g_rp_hi    = 0.0;
    g_rp_lo    = 0.0;
-   int    n = InpZ_Period;
-   double c[];
+   int n = InpZ_Period;
    if(b >= n) {
+      double c[];
       ArrayResize(c, n);
       for(int i = 0; i < n; i++) c[i] = g_rr[b - n + i].close;
       BuildZCache(c, g_rp_zc);
    }
    double fsma, fsd;
    g_rp_fz = FloatAtOpen(g_rp_zc, g_rr[b].open, fsma, fsd);
-   if(b >= n) S2NewBar(g_rp_s2, g_rr[b].time, c, g_rr[b - 1], 0.0, 0.0);   // S2: บริบทของแท่งปิดล่าสุด
-   else       S2Clear(g_rp_s2);
-   if(had) {   // T5: แท่งที่เพิ่งจบแตะ > T5 → รอเปิดในแท่งนี้
-      g_rp_bar_chg   = true;
-      g_rp_t5_pend   = g_rp_t5_cur;
-      g_rp_t5_pend_z = g_rp_t5_cur_z;
-      g_rp_t5_until  = ((long)g_rr[b].time + InpT5_RetrySec) * 1000;
-   } else g_rp_t5_pend = 0;
-   g_rp_t5_cur = 0; g_rp_t5_cur_z = 0.0;
+   VelReset(g_rp_vel[0]); VelReset(g_rp_vel[1]);
+   if(had) g_rp_bar_chg = true;
 }
 
 bool ReplayBarFor(datetime t) {
@@ -2387,49 +1873,23 @@ bool ReplayBarFor(datetime t) {
    return true;
 }
 
-// เพิ่มขาออเดอร์รอของชุด: sig_dir = ทิศฝั่งสวน, kind 0 สวน (ทิศ sig_dir) / 1 ตาม (ทิศตรงข้าม)
-//   ค่าตอนสัญญาณ (Z / Z_float / สถิติแท่ง) บันทึกเหมือนกันทั้ง 2 ขา
-int ReplayAddLeg(int sig_dir, int kind, int stage, long msc, double order_px, double sl, long exp_msc, int set_id) {
+// เพิ่มขาออเดอร์รอของชุด: kind 0 สวน (ทิศ sig_dir) / 1 ตาม (ทิศตรงข้าม) — ค่าตอนสัญญาณบันทึกเหมือนกันทั้ง 2 ขา
+int ReplayAddLeg(int sys, int sig_dir, int kind, int stage, long msc, double order_px, double sl, double tp, long exp_msc, int set_id, const WatchState &w) {
    int i = ArraySize(g_rt);
    ArrayResize(g_rt, i + 1, 256);
    int      dir = (kind == 1) ? -sig_dir : sig_dir;
    double   hi  = (g_rp_hi > 0.0) ? MathMax(g_rp_hi, g_rp_bid) : g_rp_bid;
    double   lo  = (g_rp_lo > 0.0) ? MathMin(g_rp_lo, g_rp_bid) : g_rp_bid;
    datetime bar = BarStartOf((datetime)(msc / 1000));
-   if(dir == 1) sl = MathMin(sl, order_px - _Point);   // SL ต้องอยู่ฝั่งขาดทุนของราคาเข้า
-   else         sl = MathMax(sl, order_px + _Point);
-   g_rt[i].set_id   = set_id;
-   g_rt[i].kind     = kind;
-   g_rt[i].sl_mode  = (kind == 1) ? SLM_TREND : ((kind == 2) ? SLM_FIXED : ((kind == 3) ? SLM_S2 : SLM_PEAK));
-   g_rt[i].mfe_msc  = 0;
-   g_rt[i].lock_lv  = 0; g_rt[i].lock_on_msc = 0;
-   g_rt[i].mode     = 0; g_rt[i].both = false; g_rt[i].last_mod = 0; g_rt[i].role = 0;
-   g_rt[i].bar_open  = (g_rp_b >= 0) ? g_rr[g_rp_b].open : 0.0;
-   g_rt[i].bar_open1 = (g_rp_b >= 1) ? g_rr[g_rp_b - 1].open : 0.0;
-   g_rt[i].sig_dir  = sig_dir;
-   g_rt[i].msc_sig  = msc;
-   g_rt[i].p_order  = order_px;
-   g_rt[i].exp_msc  = exp_msc;
-   g_rt[i].exit_msc = 0;
-   g_rt[i].msc_in   = 0;
-   g_rt[i].dir      = dir;
-   g_rt[i].stage    = stage;
-   g_rt[i].lot      = (kind == 3) ? NormalizeLot(InpS2_Lot) : TierLot(stage);
-   g_rt[i].max_tier = stage;
-   g_rt[i].p_in     = 0.0;
-   g_rt[i].sl       = sl;
-   g_rt[i].peak     = (sig_dir == -1) ? hi : lo;
-   g_rt[i].bar_seq  = 0;
-   g_rt[i].tp       = 0.0;
-   g_rt[i].zr       = g_rp_zr;
-   g_rt[i].zs       = g_rp_zs;
-   g_rt[i].ext_r    = 0.0;
-   g_rt[i].ext_s    = 0.0;
-   g_rt[i].mfe = 0.0; g_rt[i].mae = 0.0;
-   g_rt[i].sl0      = g_rt[i].sl;
-   g_rt[i].z_float  = ZFloat(sig_dir, g_rp_fz);
-   int side = (sig_dir == -1) ? 0 : 1;   // ฝั่งของการกระชาก (สัญญาณ SELL = Z ขึ้น)
-   g_rt[i].ss_ok    = (g_trk_rp.cur.bar == bar);
+   g_rt[i].set_id = set_id; g_rt[i].sys = sys; g_rt[i].kind = kind; g_rt[i].sig_dir = sig_dir;
+   g_rt[i].msc_sig = msc; g_rt[i].p_order = order_px; g_rt[i].exp_msc = exp_msc; g_rt[i].msc_in = 0;
+   g_rt[i].dir = dir; g_rt[i].stage = stage; g_rt[i].lot = TierLot(stage);
+   g_rt[i].p_in = 0.0; g_rt[i].sl = sl; g_rt[i].sl0 = sl; g_rt[i].tp = tp;
+   g_rt[i].z_sig = w.z; g_rt[i].ext = w.ext; g_rt[i].v_sig = w.v; g_rt[i].a_sig = w.a;
+   g_rt[i].z_float = ZFloat(sig_dir, g_rp_fz);
+   g_rt[i].mfe = 0.0; g_rt[i].mae = 0.0; g_rt[i].mfe_msc = 0; g_rt[i].lock = 0.0; g_rt[i].lock_on_msc = 0; g_rt[i].bar_seq = 0;
+   int side = (sig_dir == -1) ? 0 : 1;
+   g_rt[i].ss_ok = (g_trk_rp.cur.bar == bar);
    if(g_rt[i].ss_ok) g_rt[i].ss = g_trk_rp.cur.sd[side];
    else              SideStatReset(g_rt[i].ss);
    for(int q = 0; q < 6; q++) g_rt[i].zb[q] = 0.0;
@@ -2443,17 +1903,12 @@ int ReplayAddLeg(int sig_dir, int kind, int stage, long msc, double order_px, do
       }
    }
    g_rt[i].pa_sum = 0.0; g_rt[i].pa_ms = 0.0; g_rt[i].pa_fav = 0.0; g_rt[i].pa_msc = msc;
-   g_rt[i].force_close = 0;
-   g_rt[i].msc_out  = 0;
-   g_rt[i].p_out    = 0.0;
-   g_rt[i].reason   = RX_PEND;
-   g_rt[i].pnl      = 0.0;
-   g_rt[i].usd      = 0.0;
-   g_rt[i].drawn_final = false;
+   g_rt[i].force_close = 0; g_rt[i].msc_out = 0; g_rt[i].p_out = 0.0;
+   g_rt[i].reason = RX_PEND; g_rt[i].pnl = 0.0; g_rt[i].usd = 0.0; g_rt[i].drawn_final = false;
    return i;
 }
 
-// ออเดอร์รอถูกเกี่ยว: ราคาของ tick ที่ชน (รวม gap) → ถือ + ตั้งเวลาตัดจบ / บังคับปิดสุดสัปดาห์
+// ออเดอร์รอถูกเกี่ยว: ราคาของ tick ที่ชน (รวม gap) → ถือ + ตั้งเวลาบังคับปิดสุดสัปดาห์
 void ReplayFill(int i, long msc, double price) {
    datetime t   = (datetime)(msc / 1000);
    datetime bar = BarStartOf(t);
@@ -2468,19 +1923,15 @@ void ReplayFill(int i, long msc, double price) {
    g_rt[i].p_in        = price;
    g_rt[i].bar_seq     = seq;
    g_rt[i].mfe = 0.0; g_rt[i].mae = 0.0; g_rt[i].mfe_msc = msc;
-   g_rt[i].lock_lv = 0; g_rt[i].lock_on_msc = 0;
    g_rt[i].pa_sum = 0.0; g_rt[i].pa_ms = 0.0; g_rt[i].pa_fav = 0.0; g_rt[i].pa_msc = msc;
    g_rt[i].force_close = ForceCloseTimeAt(t);
-   g_rt[i].exit_msc    = (g_rt[i].kind == 3) ? LONG_MAX : (long)ExitTimeOf(t) * 1000;   // S2: TP / SL เท่านั้น
    g_lbl_ver++;   // มีป้ายไม้ใหม่ → จัดตำแหน่งป้ายใหม่
 }
 
-bool RDone(int r) { return (r == RX_TIME || r == RX_SL || r == RX_WEEK || r == RX_LOCK || r == RX_FLIP || r == RX_TRAIL || r == RX_TP); }
+bool RDone(int r) { return (r == RX_SL || r == RX_TRAIL || r == RX_TP || r == RX_WEEK); }
 
-// ชุด T2-T4 จบ = ไม่เหลือขาที่รอ / ถือ → เริ่มหาสัญญาณใหม่ | ไม้ T5 / S2 ปิด → ชุดนั้นเปิดใหม่ได้
+// ชุดจบ = ไม่เหลือขาที่รอ / ถือ → เริ่มหาสัญญาณใหม่
 void ReplaySetCheck() {
-   if(g_t5_leg >= 0 && RDone(g_rt[g_t5_leg].reason)) g_t5_leg = -1;
-   if(g_s2_leg >= 0 && RDone(g_rt[g_s2_leg].reason)) g_s2_leg = -1;
    if(!g_set_on) return;
    for(int m = 0; m < 2; m++) {
       int i = g_set_leg[m];
@@ -2488,72 +1939,7 @@ void ReplaySetCheck() {
    }
    g_set_on = false;
    g_set_leg[0] = -1; g_set_leg[1] = -1;
-   WatchReset(g_rp_ws);
-   WatchReset(g_rp_wb);
 }
-
-// ปิดไม้จำลอง 1 ขา (ชุดจบ → ReplaySetCheck)
-void ReplayClose(int i, long msc_out, double price, int reason) {
-   if(i < 0 || g_rt[i].reason != RX_OPEN) return;
-   g_rt[i].msc_out = msc_out;
-   g_rt[i].p_out   = price;
-   g_rt[i].reason  = reason;
-   double diff     = (g_rt[i].dir == -1) ? (g_rt[i].p_in - price) : (price - g_rt[i].p_in);
-   g_rt[i].pnl     = PriceToPts(diff);
-   g_rt[i].usd     = diff * g_rt[i].lot * g_contract;
-   ProfitAvgAdd(i, msc_out, diff);
-}
-
-//   ครบเวลาเฝ้า → ชุด Stop 2 ฝั่ง (สวน + ตาม)
-void ReplayFire(int dir, long fire_msc) {
-   WatchState w;
-   if(dir == -1) w = g_rp_ws; else w = g_rp_wb;
-   datetime t   = (datetime)(fire_msc / 1000);
-   int      tier = w.tier;
-   string   why = EntryBlockReason(GetTimeStateAt(t), g_rp_bid, g_rp_ask);
-   if(why != "") {
-      int k = ArraySize(g_rb);
-      ArrayResize(g_rb, k + 1);
-      g_rb[k].msc = fire_msc; g_rb[k].dir = dir; g_rb[k].why = StageTag(tier) + ": " + why;
-      g_rb[k].price = (dir == -1) ? g_rp_bid : g_rp_ask;
-      if(dir == -1) WatchReset(g_rp_ws); else WatchReset(g_rp_wb);
-      return;
-   }
-   // วางชุด: สวน (ทิศ dir) + ตาม (ทิศตรงข้าม) ห่างฝั่งละ InpStopDist_Pts, หมดอายุเมื่อครบ InpStopExpire_Min นาที / เข้าช่วงห้ามเข้าก่อนปิดสัปดาห์
-   double   hi   = (g_rp_hi > 0.0) ? MathMax(g_rp_hi, g_rp_bid) : g_rp_bid;
-   double   lo   = (g_rp_lo > 0.0) ? MathMin(g_rp_lo, g_rp_bid) : g_rp_bid;
-   double   dist = PtsToPrice(InpStopDist_Pts);
-   long     exp_ms = fire_msc + (long)InpStopExpire_Min * 60000;
-   datetime nc     = NoEntryStartAt(t);
-   if(nc > 0) exp_ms = MathMin(exp_ms, (long)nc * 1000);
-   double   ec    = (dir == 1) ? g_rp_ask + dist : g_rp_bid - dist;   // ราคาเข้าของขาสวน / ขาตาม
-   double   ef    = (dir == 1) ? g_rp_bid - dist : g_rp_ask + dist;
-   int      mc, mf;
-   double   slc   = CounterSL(dir, ec, hi, lo, mc);
-   double   slf   = TrendSL(-dir, ef, mf);
-   int      set   = ++g_set_n;
-   int      ic    = ReplayAddLeg(dir, 0, tier, fire_msc, ec, slc, exp_ms, set);
-   int      itf   = ReplayAddLeg(dir, 1, tier, fire_msc, ef, slf, exp_ms, set);
-   g_rt[ic].sl_mode  = mc;
-   g_rt[itf].sl_mode = mf;
-   int      legs[2];
-   legs[0] = ic; legs[1] = itf;
-   for(int m = 0; m < 2; m++) {
-      int i = legs[m];
-      g_rt[i].ext_r    = w.ext_r;
-      g_rt[i].ext_s    = w.ext_s;
-      g_rt[i].max_tier = w.max_tier;
-   }
-   g_set_on     = true;
-   g_rp_set_bar = g_rp_bar_t;
-   g_set_leg[0] = ic;
-   g_set_leg[1] = itf;
-   WatchReset(g_rp_ws);
-   WatchReset(g_rp_wb);
-}
-
-
-
 
 // ระยะกำไรเฉลี่ยถ่วงตามเวลา: สะสม (กำไรช่วงก่อนหน้า × เวลาที่คงอยู่) แล้วจำค่าใหม่
 void ProfitAvgAdd(int i, long msc, double fav) {
@@ -2570,20 +1956,58 @@ double ProfitAvgPts(int i) {
    return PriceToPts(g_rt[i].pa_ms > 0.0 ? g_rt[i].pa_sum / g_rt[i].pa_ms : g_rt[i].pa_fav);
 }
 
-// เหตุการณ์ตามเวลาระหว่าง tick ก่อนหน้า → tick นี้ (ราคายังเป็นของ tick ก่อนหน้า)
+// ปิดไม้จำลอง 1 ขา
+void ReplayClose(int i, long msc_out, double price, int reason) {
+   if(i < 0 || g_rt[i].reason != RX_OPEN) return;
+   g_rt[i].msc_out = msc_out;
+   g_rt[i].p_out   = price;
+   g_rt[i].reason  = reason;
+   double diff     = (g_rt[i].dir == -1) ? (g_rt[i].p_in - price) : (price - g_rt[i].p_in);
+   g_rt[i].pnl     = PriceToPts(diff);
+   g_rt[i].usd     = diff * g_rt[i].lot * g_contract;
+   ProfitAvgAdd(i, msc_out, diff);
+}
+
 void ReplayBlock(long msc, int dir, double price, string why) {
    int k = ArraySize(g_rb);
    ArrayResize(g_rb, k + 1);
    g_rb[k].msc = msc; g_rb[k].dir = dir; g_rb[k].price = price; g_rb[k].why = why;
 }
 
+// ถึงจุดวาง (ราคาของ tick นี้): ตัวกรอง → ชุด Stop สวน + ตาม (SL = ราคา Stop อีกฝั่ง, TP, อายุ InpStopExpire_Min / ช่วงห้ามเข้าก่อนปิดสัปดาห์)
+void ReplayFire(int sys, int dir, long msc, double bid, double ask) {
+   int        wi = sys * 2 + ((dir == -1) ? 0 : 1);
+   WatchState w;
+   w = g_rp_w[wi];
+   datetime t   = (datetime)(msc / 1000);
+   string   why = EntryBlockReason(GetTimeStateAt(t), bid, ask);
+   if(why != "") {
+      ReplayBlock(msc, dir, (dir == -1) ? bid : ask, SysTag(sys) + " " + StageTag(w.tier) + ": " + why);
+      g_rp_blk[wi] = g_rp_bar_t;
+      WatchReset(g_rp_w[wi]);
+      return;
+   }
+   double stops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
+   double pc, pf, tpc, tpf;
+   SetPrices(dir, bid, ask, stops, pc, pf, tpc, tpf);
+   long     exp_ms = msc + (long)InpStopExpire_Min * 60000;
+   datetime nc     = NoEntryStartAt(t);
+   if(nc > 0) exp_ms = MathMin(exp_ms, (long)nc * 1000);
+   int set = ++g_set_n;
+   int ic  = ReplayAddLeg(sys, dir, 0, w.tier, msc, pc, pf, tpc, exp_ms, set, w);
+   int itf = ReplayAddLeg(sys, dir, 1, w.tier, msc, pf, pc, tpf, exp_ms, set, w);
+   g_set_on     = true;
+   g_set_leg[0] = ic;
+   g_set_leg[1] = itf;
+   g_rp_set_bar = g_rp_bar_t;
+   for(int k = 0; k < 4; k++) WatchReset(g_rp_w[k]);
+}
+
+// เหตุการณ์ตามเวลาระหว่าง tick ก่อนหน้า → tick นี้ (ราคายังเป็นของ tick ก่อนหน้า): Stop หมดอายุ / บังคับปิดสุดสัปดาห์
 void ReplayTimeEvents(long msc) {
-   if(!g_rp_have) return;
-   // ทุกชุด: ออเดอร์รอหมดอายุ / บังคับปิดสุดสัปดาห์ (ราคาของ tick ก่อนหน้า)
-   int legs[4];
-   legs[0] = g_set_leg[0]; legs[1] = g_set_leg[1]; legs[2] = g_t5_leg; legs[3] = g_s2_leg;
-   for(int m = 0; m < 4; m++) {
-      int i = legs[m];
+   if(!g_rp_have || !g_set_on) return;
+   for(int m = 0; m < 2; m++) {
+      int i = g_set_leg[m];
       if(i < 0) continue;
       if(g_rt[i].reason == RX_PEND && msc >= g_rt[i].exp_msc) { g_rt[i].reason = RX_EXP; g_rt[i].msc_out = g_rt[i].exp_msc; }
       else if(g_rt[i].reason == RX_OPEN) {
@@ -2592,79 +2016,29 @@ void ReplayTimeEvents(long msc) {
       }
    }
    ReplaySetCheck();
-   // ชุด T2-T4: ครบเวลาเฝ้า → วางชุด (ชุดเดิมยังไม่จบ = ไม่หาสัญญาณใหม่)
-   if(!g_set_on && !SetBarUsed(g_rp_set_bar, g_rp_bar_t)) {
-      if(WatchReady(g_rp_ws, msc))      ReplayFire(-1, MathMax(WatchDeadline(g_rp_ws), g_rp_msc));
-      else if(WatchReady(g_rp_wb, msc)) ReplayFire( 1, MathMax(WatchDeadline(g_rp_wb), g_rp_msc));
-   }
-   // ชุด S2: ครบเวลาไม่มียอดใหม่ (ภายในแท่งของสัญญาณ, ราคาของ tick ก่อนหน้า) — ครั้งเดียวต่อแท่ง, ทีละ 1 ไม้
-   if(g_en[6] && !g_rp_s2.done && g_s2_leg < 0 && g_rp_s2.bar > 0) {
-      long bar_end = ((long)g_rp_s2.bar + PeriodSeconds(InpZ_Timeframe)) * 1000;
-      int  d       = S2Ready(g_rp_s2, MathMin(msc, bar_end - 1));
-      if(d != 0) {
-         long   fire = MathMax(S2Deadline(g_rp_s2, (d == -1) ? 0 : 1), g_rp_msc);
-         double px   = (d == -1) ? g_rp_bid : g_rp_ask;
-         string why  = EntryBlockReason(GetTimeStateAt((datetime)(fire / 1000)), g_rp_bid, g_rp_ask);
-         g_rp_s2.done = true;
-         if(why != "") ReplayBlock(fire, d, px, "S2: " + why);
-         else {
-            double sl, tp, dist;
-            if(!S2Plan(g_rp_s2, d, g_rp_bid, g_rp_ask, sl, tp, dist)) { ReplayBlock(fire, d, px, StringFormat("S2: ระยะ SL %.0f > %.0f จุด", PriceToPts(dist), InpS2_MaxSL_Pts)); return; }
-            int i = ReplayAddLeg(d, 3, 0, fire, px, sl, 0, 0);
-            g_rt[i].tp    = tp;
-            g_rt[i].ext_r = (d == -1) ? g_rp_s2.p_zhi : g_rp_s2.p_zlo;
-            g_rt[i].ext_s = g_rt[i].ext_r;
-            ReplayFill(i, fire, px);
-            g_s2_leg = i;
-         }
-      }
-   }
 }
 
-// ขาของชุด + ไม้ T5 ด้วยราคา tick ปัจจุบัน: ออเดอร์รอ → ถูกเกี่ยว (Buy Stop: Ask ≥ ราคา / Sell Stop: Bid ≤ ราคา, ได้ราคาของ tick)
-//   ไม้ที่ถือ → SL / เกราะ → กำไรสูงสุด → ตัดจบ (tick แรกของแท่งถัดจากแท่งที่ InpExitBars) → ขยับเกราะ
-
+// ขาของชุดด้วยราคา tick ปัจจุบัน: ออเดอร์รอ → ถูกเกี่ยว (Buy Stop: Ask ≥ ราคา / Sell Stop: Bid ≤ ราคา, ได้ราคาของ tick)
+//   ไม้ที่ถือ → SL / TP → กำไรสูงสุด → กำไรถึง InpTrailStart_Pts = ยกเลิก Stop อีกฝั่ง → โล่ไล่จี้ (ฟังก์ชันเดียวกับไม้จริง)
 void ReplayManageTick(long msc, double bid, double ask) {
-   int legs[4];
-   legs[0] = g_set_leg[0]; legs[1] = g_set_leg[1]; legs[2] = g_t5_leg; legs[3] = g_s2_leg;
-   for(int m = 0; m < 4; m++) {
-      int i = legs[m];
+   for(int m = 0; m < 2; m++) {
+      int i = g_set_leg[m];
       if(i < 0) continue;
       int d = g_rt[i].dir;
       if(g_rt[i].reason == RX_PEND) {
          bool hit = (d == 1) ? (ask >= g_rt[i].p_order) : (bid <= g_rt[i].p_order);
          if(!hit) continue;
          ReplayFill(i, msc, (d == 1) ? ask : bid);
-         int o = (m < 2) ? legs[1 - m] : -1;   // ชุด T2-T4: อีกขาถูกเกี่ยวก่อน (ยังถือ / ปิดแล้ว) → ขานี้คือขาที่ 2
-         if(o >= 0 && g_rt[o].msc_in > 0) {
-            if(g_rt[o].reason == RX_OPEN) {   // ขาแรกยังถือ → ปิดทันที
-               double fo = (g_rt[o].dir == -1) ? (g_rt[o].p_in - ask) : (bid - g_rt[o].p_in);
-               ProfitAvgAdd(o, msc, fo);
-               ReplayClose(o, msc, (g_rt[o].dir == -1) ? ask : bid, RX_FLIP);
-            }
-            double sl2;
-            if(g_rt[i].kind == 1) {   // ขาตามหลังขาสวน = เทรนด์ตามน้ำ → SL ราคาเปิดแท่ง + โหมดวิ่งยาวทันที
-               sl2 = TrendFlipSL(d, g_rt[i].p_in, g_rt[i].bar_open, g_rt[i].bar_open1, g_rt[o].p_order);
-               g_rt[i].role     = 1;
-               g_rt[i].mode     = 1;
-               g_rt[i].exit_msc = (long)ExitTimeOfN((datetime)(msc / 1000), InpLongExitBars) * 1000;
-            } else {                  // ขาสวนหลังขาตาม → SL ราคา Stop ของขาตาม + เกราะ 3 ขั้น
-               sl2 = g_rt[o].p_order;
-               g_rt[i].role = 2;
-               g_rt[i].both = true;
-            }
-            g_rt[i].sl = (d == 1) ? MathMin(sl2, g_rt[i].p_in - _Point) : MathMax(sl2, g_rt[i].p_in + _Point);
-         }
       }
       if(g_rt[i].reason != RX_OPEN) continue;
       double fav = (d == -1) ? (g_rt[i].p_in - ask) : (bid - g_rt[i].p_in);
-      double px = (d == -1) ? ask : bid;
-      if(d == -1 ? (ask >= g_rt[i].sl) : (bid <= g_rt[i].sl)) {   // SL (ชนก่อนขยับเกราะด้วยราคานี้)
+      double px  = (d == -1) ? ask : bid;
+      if(d == -1 ? (ask >= g_rt[i].sl) : (bid <= g_rt[i].sl)) {   // SL (ชนก่อนขยับโล่ด้วยราคานี้)
          ProfitAvgAdd(i, msc, fav);
-         ReplayClose(i, msc, px, (g_rt[i].lock_lv == 4) ? RX_TRAIL : ((g_rt[i].lock_lv > 0) ? RX_LOCK : RX_SL));
+         ReplayClose(i, msc, px, (g_rt[i].lock != 0.0) ? RX_TRAIL : RX_SL);
          continue;
       }
-      if(g_rt[i].tp > 0.0 && (d == -1 ? (ask <= g_rt[i].tp) : (bid >= g_rt[i].tp))) {   // TP (S2) ได้ราคา TP
+      if(g_rt[i].tp > 0.0 && (d == -1 ? (ask <= g_rt[i].tp) : (bid >= g_rt[i].tp))) {   // TP ได้ราคา TP
          ProfitAvgAdd(i, msc, fav);
          ReplayClose(i, msc, g_rt[i].tp, RX_TP);
          continue;
@@ -2672,32 +2046,20 @@ void ReplayManageTick(long msc, double bid, double ask) {
       if(fav > g_rt[i].mfe) { g_rt[i].mfe = fav; g_rt[i].mfe_msc = msc; }
       if(fav < g_rt[i].mae) g_rt[i].mae = fav;
       ProfitAvgAdd(i, msc, fav);
-      if(g_rt[i].kind == 3) continue;   // S2: TP / SL เท่านั้น
-      int sys = (g_rt[i].kind == 2) ? 2 : 1;
-      if(g_rt[i].mode == 0 && LongModeDue(sys, g_rt[i].both, g_rt[i].mfe)) {   // โหมดวิ่งยาว: ตัดจบ 4 แท่ง + ลบ Stop อีกฝั่งที่รอ
-         g_rt[i].mode     = 1;
-         g_rt[i].exit_msc = (long)ExitTimeOfN((datetime)(g_rt[i].msc_in / 1000), InpLongExitBars) * 1000;
-         int o = (m < 2) ? legs[1 - m] : -1;
-         if(o >= 0 && g_rt[o].reason == RX_PEND) { g_rt[o].reason = RX_EXP; g_rt[o].msc_out = msc; }
+      if(InpTrailStart_Pts > 0.0 && g_rt[i].mfe >= PtsToPrice(InpTrailStart_Pts)) {   // ยกเลิก Stop อีกฝั่ง
+         int o = g_set_leg[1 - m];
+         if(o >= 0 && g_rt[o].reason == RX_PEND) { g_rt[o].reason = RX_CXL; g_rt[o].msc_out = msc; }
       }
-      if(msc >= g_rt[i].exit_msc) { ReplayClose(i, msc, px, RX_TIME); continue; }
-      if(g_rt[i].mode == 0 && LongEligible(sys, g_rt[i].both)) continue;   // ไม้ที่เข้าเงื่อนไขวิ่งยาว: ไม่ใช้เกราะ 3 ขั้น
-      int    lv;
-      double target = ShieldSL(d, g_rt[i].p_in, g_rt[i].mfe, bid, ask, g_rt[i].mode, lv);   // เกราะ / ไล่จี้ (ขยับทางเดียว)
-      if(lv == 0 || !SLBetter(d, target, g_rt[i].sl)) continue;
-      if(lv == 4 && (msc - g_rt[i].last_mod < 1000 || !SLBetter(d, target, g_rt[i].sl + d * PtsToPrice(InpTrailStep_Pts) - d * _Point))) continue;
-      g_rt[i].sl       = target;
-      g_rt[i].lock_lv  = MathMax(g_rt[i].lock_lv, lv);
-      g_rt[i].last_mod = msc;
+      double lock = TrailLock(g_rt[i].mfe);
+      if(lock == 0.0) continue;
+      double target = g_rt[i].p_in + d * lock;
+      if(!SLBetter(d, target, g_rt[i].sl)) continue;
+      g_rt[i].sl   = target;
+      g_rt[i].lock = lock;
       if(g_rt[i].lock_on_msc == 0) g_rt[i].lock_on_msc = msc;
    }
    ReplaySetCheck();
 }
-
-
-
-
-
 
 void ReplayTick(const MqlTick &tk) {
    double bid = tk.bid, ask = tk.ask;
@@ -2705,7 +2067,7 @@ void ReplayTick(const MqlTick &tk) {
    long     msc = (long)tk.time_msc;
    datetime t   = (datetime)(msc / 1000);
 
-   ReplayTimeEvents(msc);                 // A) เหตุการณ์ตามเวลาด้วยราคาเดิม (ตัดเวลา / ยิงหลังครบเวลาเฝ้า)
+   ReplayTimeEvents(msc);                 // A) เหตุการณ์ตามเวลาด้วยราคาเดิม (Stop หมดอายุ / ปิดสัปดาห์)
    if(!ReplayBarFor(t)) return;           // B) แท่งของ tick นี้
    if(g_rp_hi <= 0.0 || bid > g_rp_hi) g_rp_hi = bid;
    if(g_rp_lo <= 0.0 || bid < g_rp_lo) g_rp_lo = bid;
@@ -2713,40 +2075,33 @@ void ReplayTick(const MqlTick &tk) {
    double zr = 0.0, zs = 0.0, fit, sig, mn, ssd;
    bool   fl;
    bool   zok = ZAtPrice(g_rp_zc, bid, zr, zs, fit, sig, fl, mn, ssd);
-   if(zok) {   // Z ล่าสุด + สถิติ tick ของแท่ง (ก่อนวาง → ชุดที่วางใน tick ถัดไปเห็นค่าล่าสุด)
+   if(zok) {   // C) Z สด → สถิติความเร็วบนแท่ง + ตัวอย่างความเร็ว / ความเร่ง
       g_rp_zr = zr; g_rp_zs = zs;
-      TrackTick(g_trk_rp, zr, zs, bid, msc);
-      T5Touch(g_rp_t5_cur, g_rp_t5_cur_z, zr, zs);
+      TrackTick(g_trk_rp, zr, zs, msc);
+      VelAdd(g_rp_vel[0], msc, zr);
+      VelAdd(g_rp_vel[1], msc, zs);
    }
-   S2Tick(g_rp_s2, bid, msc);
 
-   if(g_set_on || g_t5_leg >= 0 || g_s2_leg >= 0) ReplayManageTick(msc, bid, ask);   // C) ชุด T2-T4 (รอ / ถือ) + ไม้ T5 + ไม้ S2
+   if(g_set_on) ReplayManageTick(msc, bid, ask);   // D) ชุดออเดอร์ (รอ / ถือ)
 
-   if(g_rp_t5_pend != 0) {   // ชุด T5: เปิด Market สวนตอนแท่งใหม่ด้วยราคาของ tick นี้ (ไม่ต่อคิวชุดอื่น, ทีละ 1 ไม้)
-      int    d   = g_rp_t5_pend;
-      double px  = (d == -1) ? bid : ask;
-      string why = EntryBlockReason(GetTimeStateAt(t), bid, ask);
-      if(!g_en[5] || g_t5_leg >= 0) g_rp_t5_pend = 0;
-      else if(msc > g_rp_t5_until) { ReplayBlock(msc, d, px, StringFormat("T5: ติดตัวกรองเกิน %d วิแรกของแท่ง (%s)", InpT5_RetrySec, why)); g_rp_t5_pend = 0; }
-      else if(why == "") {
-         double sl = px - d * PtsToPrice(InpT5_SL_Pts);
-         int    i  = ReplayAddLeg(d, 2, 5, msc, px, sl, 0, 0);
-         g_rt[i].ext_r = g_rp_t5_pend_z;
-         g_rt[i].ext_s = g_rp_t5_pend_z;
-         ReplayFill(i, msc, px);
-         g_t5_leg     = i;
-         g_rp_t5_pend = 0;
+   // E) เฝ้า (ขึ้นแท่งใหม่ / ชุดยังไม่จบ / 1 ชุดต่อแท่ง = ล้างการเฝ้า) → ถึงจุดวาง = วางชุด (ทีละชุด)
+   bool reset = !zok || g_rp_bar_chg || g_set_on || SetBarUsed(g_rp_set_bar, g_rp_bar_t);
+   g_rp_bar_chg = false;
+   if(reset) { for(int k = 0; k < 4; k++) WatchReset(g_rp_w[k]); }
+   else {
+      for(int sys = 0; sys < 2 && !g_set_on; sys++) {
+         if(!g_en[5 + sys]) { WatchReset(g_rp_w[sys * 2]); WatchReset(g_rp_w[sys * 2 + 1]); continue; }
+         double vel, acc;
+         bool   vok = VelCalc(g_rp_vel[sys], vel, acc);
+         double z   = (sys == 0) ? zr : zs;
+         for(int sd = 0; sd < 2 && !g_set_on; sd++) {
+            int wi  = sys * 2 + sd;
+            int dir = (sd == 0) ? -1 : 1;
+            if(g_rp_blk[wi] == g_rp_bar_t) { WatchReset(g_rp_w[wi]); continue; }
+            if(WatchUpdate(g_rp_w[wi], dir, z, ZFloat(dir, g_rp_fz), vok, vel, acc, msc)) ReplayFire(sys, dir, msc, bid, ask);
+         }
       }
    }
-
-   // D) เฝ้ายอดราคา (ชุด T2-T4): ขึ้นแท่งใหม่ / ชุดนี้ยังไม่จบ = ล้างการเฝ้า — เวลาตลาด / สเปรด ตรวจตอนวาง
-   bool active = g_set_on || SetBarUsed(g_rp_set_bar, g_rp_bar_t);   // 1 ชุด/แท่ง
-   if(!zok || g_rp_bar_chg || active) { WatchReset(g_rp_ws); WatchReset(g_rp_wb); }
-   if(zok && !active) {
-      WatchUpdate(g_rp_ws, -1, zr, zs, msc, bid, ask, ZFloat(-1, g_rp_fz));
-      WatchUpdate(g_rp_wb,  1, zr, zs, msc, bid, ask, ZFloat( 1, g_rp_fz));
-   }
-   g_rp_bar_chg = false;
 
    g_rp_bid = bid; g_rp_ask = ask; g_rp_msc = msc;
    g_rp_have = true;
@@ -2755,54 +2110,50 @@ void ReplayTick(const MqlTick &tk) {
 
 string ReplayReasonName(int r) {
    switch(r) {
-      case RX_TIME: return "ตัดจบ";
-      case RX_SL:   return "SL";
-      case RX_WEEK: return "ปิดสัปดาห์";
-      case RX_PEND: return "รอ";
-      case RX_EXP:  return "ไม่ถูกเกี่ยว";
-      case RX_LOCK:   return "เกราะ";
-      case RX_FLIP:   return "ตัดขาแรก";
-      case RX_TRAIL:  return "ไล่จี้";
-      case RX_TP:     return "TP";
+      case RX_SL:    return "SL";
+      case RX_TRAIL: return "โล่";
+      case RX_TP:    return "TP";
+      case RX_WEEK:  return "ปิดสัปดาห์";
+      case RX_PEND:  return "รอ";
+      case RX_EXP:   return "ไม่ถูกเกี่ยว";
+      case RX_CXL:   return "ยกเลิก (อีกฝั่งกำไร)";
    }
    return "ถืออยู่";
 }
 
 void DrawReplayTrade(int i) {
    bool     is_sell = (g_rt[i].dir == -1);
-   string   kname   = (g_rt[i].kind == 1) ? "ตาม" : ((g_rt[i].kind == 3) ? "ไส้" : "สวน");
-   string   tag     = (g_rt[i].kind == 3) ? "S2" : StageTag(g_rt[i].stage);
+   string   kname   = (g_rt[i].kind == 1) ? "ตาม" : "สวน";
+   string   tag     = SysChar(g_rt[i].sys) + "-" + StageTag(g_rt[i].stage);
    int      r       = g_rt[i].reason;
    bool     filled  = (g_rt[i].msc_in > 0);
    datetime t_sig   = (datetime)(g_rt[i].msc_sig / 1000);
    datetime t_in    = (datetime)(g_rt[i].msc_in / 1000);
-   string   otype   = (g_rt[i].kind >= 2) ? (is_sell ? "SELL (Market)" : "BUY (Market)") : (is_sell ? "SELL STOP" : "BUY STOP");
-   string   slwhy   = SLModeText(g_rt[i].sl_mode);
+   string   otype   = is_sell ? "SELL STOP" : "BUY STOP";
 
-   // 1) ระดับ Stop: เส้นจากเวลาสัญญาณ → ถูกเกี่ยว / หมดอายุ (T5 Market ไม่มี)
-   string   np    = OBJ_PREFIX + "RP_P_" + IntegerToString(g_rt[i].msc_sig) + "_" + IntegerToString(i);
-   if(g_rt[i].kind < 2) {
-      datetime t_end = filled ? t_in : (datetime)(((r == RX_EXP) ? g_rt[i].msc_out : g_rt[i].exp_msc) / 1000);
-      color    pclr  = (r == RX_EXP) ? InpClrSimBlocked : ((g_rt[i].kind == 0) ? InpClrPendCounter : InpClrPendTrend);
-      if(ObjectFind(0, np) < 0) {
-         ObjectCreate(0, np, OBJ_TREND, 0, t_sig, g_rt[i].p_order, t_end, g_rt[i].p_order);
-         ObjectSetInteger(0, np, OBJPROP_STYLE, STYLE_DOT);
-         ObjectSetInteger(0, np, OBJPROP_WIDTH, 1);
-         ObjectSetInteger(0, np, OBJPROP_RAY_RIGHT, false);
-         ObjectSetInteger(0, np, OBJPROP_BACK, true);
-         ObjectSetInteger(0, np, OBJPROP_SELECTABLE, false);
-         ObjectSetInteger(0, np, OBJPROP_HIDDEN, true);
-      }
-      ObjectMove(0, np, 1, t_end, g_rt[i].p_order);
-      ObjectSetInteger(0, np, OBJPROP_COLOR, pclr);
-      string ptip = StringFormat("ชุด #%d %s | %s %s %.2f lot @ %s | SL %s (%s) | วาง %s | %s",
-                                 g_rt[i].set_id, tag, kname, otype, g_rt[i].lot, DoubleToString(g_rt[i].p_order, _Digits),
-                                 DoubleToString(g_rt[i].sl0, _Digits), slwhy, TimeToString(t_sig, TIME_DATE|TIME_SECONDS),
-                                 filled ? "ถูกเกี่ยว " + TimeToString(t_in, TIME_SECONDS) : ReplayReasonName(r));
-      ObjectSetString(0, np, OBJPROP_TOOLTIP, ptip);
+   // 1) ระดับ Stop: เส้นจากเวลาสัญญาณ → ถูกเกี่ยว / หมดอายุ / ยกเลิก
+   string np = OBJ_PREFIX + "RP_P_" + IntegerToString(g_rt[i].msc_sig) + "_" + IntegerToString(i);
+   bool   gone = (r == RX_EXP || r == RX_CXL);
+   datetime t_end = filled ? t_in : (datetime)((gone ? g_rt[i].msc_out : g_rt[i].exp_msc) / 1000);
+   color    pclr  = gone ? InpClrSimBlocked : ((g_rt[i].kind == 0) ? InpClrPendCounter : InpClrPendTrend);
+   if(ObjectFind(0, np) < 0) {
+      ObjectCreate(0, np, OBJ_TREND, 0, t_sig, g_rt[i].p_order, t_end, g_rt[i].p_order);
+      ObjectSetInteger(0, np, OBJPROP_STYLE, STYLE_DOT);
+      ObjectSetInteger(0, np, OBJPROP_WIDTH, 1);
+      ObjectSetInteger(0, np, OBJPROP_RAY_RIGHT, false);
+      ObjectSetInteger(0, np, OBJPROP_BACK, true);
+      ObjectSetInteger(0, np, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, np, OBJPROP_HIDDEN, true);
    }
+   ObjectMove(0, np, 1, t_end, g_rt[i].p_order);
+   ObjectSetInteger(0, np, OBJPROP_COLOR, pclr);
+   ObjectSetString(0, np, OBJPROP_TOOLTIP, StringFormat("ชุด #%d %s | %s %s %.2f lot @ %s | SL %s | TP %s | วาง %s | %s",
+                                                        g_rt[i].set_id, tag, kname, otype, g_rt[i].lot, DoubleToString(g_rt[i].p_order, _Digits),
+                                                        DoubleToString(g_rt[i].sl0, _Digits), DoubleToString(g_rt[i].tp, _Digits),
+                                                        TimeToString(t_sig, TIME_DATE|TIME_SECONDS),
+                                                        filled ? "ถูกเกี่ยว " + TimeToString(t_in, TIME_SECONDS) : ReplayReasonName(r)));
    if(!filled) {
-      g_rt[i].drawn_final = (r == RX_EXP && iBarShift(_Symbol, InpZ_Timeframe, t_sig, false) > 0);
+      g_rt[i].drawn_final = (gone && iBarShift(_Symbol, InpZ_Timeframe, t_sig, false) > 0);
       return;
    }
 
@@ -2844,24 +2195,23 @@ void DrawReplayTrade(int i) {
                         : StringFormat("%s %s %s %.2f | %s | %s %+.0f ($%+.2f)%s   ", tag, kname, (is_sell ? "S" : "B"), g_rt[i].lot,
                                        BarMinText(t_in), ReplayReasonName(r), g_rt[i].pnl, g_rt[i].usd, mfe_s));
 
-   string tipText = StringFormat("จำลอง %s %s %s: %s %.2f lot | สั่ง @ %s → ได้ %s (%s, %s ของแท่ง) | SL %s (%s)",
-                                 (g_rt[i].kind >= 2 ? "Market" : "ชุด #" + IntegerToString(g_rt[i].set_id)), tag, kname, otype, g_rt[i].lot, DoubleToString(g_rt[i].p_order, _Digits),
+   string tipText = StringFormat("จำลอง ชุด #%d %s %s: %s %.2f lot | สั่ง @ %s → ได้ %s (%s, %s ของแท่ง) | SL %s (ราคา Stop อีกฝั่ง) | TP %s",
+                                 g_rt[i].set_id, tag, kname, otype, g_rt[i].lot, DoubleToString(g_rt[i].p_order, _Digits),
                                  DoubleToString(g_rt[i].p_in, _Digits), TimeToString(t_in, TIME_DATE|TIME_SECONDS), BarMinText(t_in),
-                                 DoubleToString(g_rt[i].sl0, _Digits), slwhy);
-   tipText += StringFormat("\nสัญญาณ %s | Z ตอนสัญญาณ R %+.2f / S %+.2f | สุดขั้วระหว่างเฝ้า R %+.2f / S %+.2f | ลึกสุด T%d | ไม้ที่ %d ของแท่ง",
-                           TimeToString(t_sig, TIME_DATE|TIME_SECONDS), g_rt[i].zr, g_rt[i].zs, g_rt[i].ext_r, g_rt[i].ext_s, g_rt[i].max_tier, g_rt[i].bar_seq);
-   if(open)
-      tipText += StringFormat("\nตัดจบ %s (ปิดแท่งที่ %d หลังแท่งที่ถูกเกี่ยว)", TimeToString((datetime)(g_rt[i].exit_msc / 1000), TIME_DATE|TIME_MINUTES), InpExitBars);
-   else
+                                 DoubleToString(g_rt[i].sl0, _Digits), DoubleToString(g_rt[i].tp, _Digits));
+   tipText += StringFormat("\nสัญญาณ %s | %s Z %+.2f (สุดขั้ว %+.2f) | ความเร็ว %+.3f Z/วิ | ความเร่ง %+.3f Z/วิ² | ไม้ที่ %d ของแท่ง",
+                           TimeToString(t_sig, TIME_DATE|TIME_SECONDS), SysTag(g_rt[i].sys), g_rt[i].z_sig, g_rt[i].ext, g_rt[i].v_sig, g_rt[i].a_sig, g_rt[i].bar_seq);
+   if(!open)
       tipText += StringFormat("\nออก %s @ %s (%s) | %+.0f จุด | $%+.2f | ถือ %d วินาที",
                               ReplayReasonName(r), DoubleToString(g_rt[i].p_out, _Digits),
                               TimeToString((datetime)(g_rt[i].msc_out / 1000), TIME_DATE|TIME_SECONDS),
                               g_rt[i].pnl, g_rt[i].usd, (int)((g_rt[i].msc_out - g_rt[i].msc_in) / 1000))
-               + StringFormat("\nระยะกำไรระหว่างถือ: ต่ำสุด %+.0f / สูงสุด %+.0f (ถึงหลังเข้า %s) / เฉลี่ย %+.0f จุด",
-                              PriceToPts(g_rt[i].mae), PriceToPts(g_rt[i].mfe), ShortSec((g_rt[i].mfe_msc - g_rt[i].msc_in) / 1000), ProfitAvgPts(i));
+               + StringFormat("\nระยะกำไรระหว่างถือ: ต่ำสุด %+.0f / สูงสุด %+.0f (ถึงหลังเข้า %s) / เฉลี่ย %+.0f จุด%s",
+                              PriceToPts(g_rt[i].mae), PriceToPts(g_rt[i].mfe), ShortSec((g_rt[i].mfe_msc - g_rt[i].msc_in) / 1000), ProfitAvgPts(i),
+                              (g_rt[i].lock != 0.0 ? StringFormat(" | โล่ล็อก %+.0f", PriceToPts(g_rt[i].lock)) : ""));
    tipText += StringFormat("\nZ_float %+.2f (ราคาเปิด vs SMA ตอนเปิดแท่ง, + = ทิศกระชาก)", g_rt[i].z_float);
    if(g_rt[i].ss_ok)
-      tipText += StringFormat("\nเร็ว (Z ตัวใดก็ได้ จาก %.1f) → %s | K2 %d", InpSpeedFromZ, SpeedLong(g_rt[i].ss.sp), g_rt[i].ss.k2);
+      tipText += StringFormat("\nเร็ว (Z ตัวใดก็ได้ จาก %.1f) → %s", InpSpeedFromZ, SpeedLong(g_rt[i].ss.sp));
    ObjectSetString(0, na, OBJPROP_TOOLTIP, tipText);
    ObjectSetString(0, nt, OBJPROP_TOOLTIP, tipText);
    if(!open) ObjectSetString(0, nl, OBJPROP_TOOLTIP, tipText);
@@ -2912,55 +2262,50 @@ string SetResultCode(int r) {
 
 string ReplayStatsText() {
    if(!InpShowReplay) return "";
-   int    n = 0, w = 0, c_tm = 0, c_sl = 0, c_wk = 0, c_lk = 0, c_fl = 0, c_tr = 0, c_tp = 0;
-   int    kn[4];
-   int    kw[4];
-   double ku[4];
-   int    cnt[6];
-   double usd_st[6];
+   int    n = 0, w = 0, c_sl = 0, c_tr = 0, c_tp = 0, c_wk = 0;
+   int    sn[2];
+   int    sw[2];
+   double su[2];
+   int    kn[2];
+   int    kw[2];
+   double ku[2];
+   int    cnt[5];
+   double usd_st[5];
+   ArrayInitialize(sn, 0); ArrayInitialize(sw, 0); ArrayInitialize(su, 0.0);
    ArrayInitialize(kn, 0); ArrayInitialize(kw, 0); ArrayInitialize(ku, 0.0);
-   ArrayInitialize(cnt, 0);
-   ArrayInitialize(usd_st, 0.0);
+   ArrayInitialize(cnt, 0); ArrayInitialize(usd_st, 0.0);
    double usd = 0.0, peak = 0.0, dd = 0.0;
    for(int i = 0; i < ArraySize(g_rt); i++) {
       if(!RDone(g_rt[i].reason)) continue;
-      n++;
-      if(g_rt[i].usd > 0.0) w++;
-      usd += g_rt[i].usd;
+      double u = g_rt[i].usd;
+      n++; usd += u;
+      if(u > 0.0) w++;
       if(usd > peak) peak = usd;
       if(usd - peak < dd) dd = usd - peak;
-      if(g_rt[i].kind < 3) {
-         int st = MathMax(1, MathMin(5, g_rt[i].stage));
-         cnt[st]++;
-         usd_st[st] += g_rt[i].usd;
-      }
-      int k = g_rt[i].kind;
-      kn[k]++; ku[k] += g_rt[i].usd; if(g_rt[i].usd > 0.0) kw[k]++;
+      int sy = g_rt[i].sys, k = g_rt[i].kind, st = MathMax(2, MathMin(4, g_rt[i].stage));
+      sn[sy]++; su[sy] += u; if(u > 0.0) sw[sy]++;
+      kn[k]++;  ku[k] += u;  if(u > 0.0) kw[k]++;
+      cnt[st]++; usd_st[st] += u;
       switch(g_rt[i].reason) {
-         case RX_TIME: c_tm++; break;
-         case RX_SL:   c_sl++; break;
-         case RX_WEEK: c_wk++; break;
-         case RX_LOCK:   c_lk++; break;
-         case RX_FLIP:   c_fl++; break;
-         case RX_TRAIL:  c_tr++; break;
-         case RX_TP:     c_tp++; break;
+         case RX_SL:    c_sl++; break;
+         case RX_TRAIL: c_tr++; break;
+         case RX_TP:    c_tp++; break;
+         case RX_WEEK:  c_wk++; break;
       }
    }
    int sr[5];
    ArrayInitialize(sr, 0);
    for(int i = 0; i < ArraySize(g_rt); i++) if(g_rt[i].kind == 0) sr[SetResult(i)]++;
-   string s = StringFormat("🧪 Replay %d วัน: %s\n   %d ไม้ | ชนะ %.0f%% | กำไรสุทธิ $%+.2f | DD $%.2f | SL %d เกราะ %d ไล่จี้ %d TP %d ตัดจบ %d ตัดขาแรก %d ปิดสัปดาห์ %d | ถูกทิ้ง %d",
-                           InpReplayDays, g_rp_status, n, (n > 0 ? 100.0 * w / n : 0.0), usd, dd,
-                           c_sl, c_lk, c_tr, c_tp, c_tm, c_fl, c_wk, ArraySize(g_rb));
-   s += StringFormat("\n   สวน %d ไม้ ชนะ %.0f%% $%+.2f | ตาม %d ไม้ ชนะ %.0f%% $%+.2f | T5 %d ไม้ ชนะ %.0f%% $%+.2f | S2 %d ไม้ ชนะ %.0f%% $%+.2f",
-                     kn[0], (kn[0] > 0 ? 100.0 * kw[0] / kn[0] : 0.0), ku[0], kn[1], (kn[1] > 0 ? 100.0 * kw[1] / kn[1] : 0.0), ku[1],
-                     kn[2], (kn[2] > 0 ? 100.0 * kw[2] / kn[2] : 0.0), ku[2], kn[3], (kn[3] > 0 ? 100.0 * kw[3] / kn[3] : 0.0), ku[3]);
-   s += StringFormat("\n   ชุด T2-T4 %d ชุด: ไม่ถูกเกี่ยว %d | เกี่ยวขาสวน %d | เกี่ยวขาตาม %d | เกี่ยวทั้งคู่ %d%s%s%s",
-                     g_set_n, sr[1], sr[2], sr[3], sr[4], (g_set_on ? " | มีชุดที่ยังไม่จบ" : ""), (g_t5_leg >= 0 ? " | ถือ T5 อยู่" : ""), (g_s2_leg >= 0 ? " | ถือ S2 อยู่" : ""));
+   string s = StringFormat("🧪 Replay %d วัน: %s\n   %d ไม้ | ชนะ %.0f%% | กำไรสุทธิ $%+.2f | DD $%.2f | SL %d โล่ %d TP %d ปิดสัปดาห์ %d | ถูกทิ้ง %d",
+                           InpReplayDays, g_rp_status, n, (n > 0 ? 100.0 * w / n : 0.0), usd, dd, c_sl, c_tr, c_tp, c_wk, ArraySize(g_rb));
+   s += StringFormat("\n   REG %d ไม้ ชนะ %.0f%% $%+.2f | SMA %d ไม้ ชนะ %.0f%% $%+.2f | สวน %d ไม้ ชนะ %.0f%% $%+.2f | ตาม %d ไม้ ชนะ %.0f%% $%+.2f",
+                     sn[0], (sn[0] > 0 ? 100.0 * sw[0] / sn[0] : 0.0), su[0], sn[1], (sn[1] > 0 ? 100.0 * sw[1] / sn[1] : 0.0), su[1],
+                     kn[0], (kn[0] > 0 ? 100.0 * kw[0] / kn[0] : 0.0), ku[0], kn[1], (kn[1] > 0 ? 100.0 * kw[1] / kn[1] : 0.0), ku[1]);
+   s += StringFormat("\n   ชุด %d ชุด: ไม่ถูกเกี่ยว %d | เกี่ยวขาสวน %d | เกี่ยวขาตาม %d | เกี่ยวทั้งคู่ %d%s",
+                     g_set_n, sr[1], sr[2], sr[3], sr[4], (g_set_on ? " | มีชุดที่ยังไม่จบ" : ""));
    string tail = "";
    if(g_rp_skip_n > 0) tail += StringFormat(" | ⚠️ ข้ามช่วงที่ดึง tick ไม่ได้ %d ช่วง (ล่าสุด %s)", g_rp_skip_n, g_rp_skip_txt);
-   s += StringFormat("\n   T2 %d ไม้ ($%+.2f) | T3 %d ไม้ ($%+.2f) | T4 %d ไม้ ($%+.2f) | T5 %d ไม้ ($%+.2f)%s",
-                     cnt[2], usd_st[2], cnt[3], usd_st[3], cnt[4], usd_st[4], cnt[5], usd_st[5], tail);
+   s += StringFormat("\n   T2 %d ไม้ ($%+.2f) | T3 %d ไม้ ($%+.2f) | T4 %d ไม้ ($%+.2f)%s", cnt[2], usd_st[2], cnt[3], usd_st[3], cnt[4], usd_st[4], tail);
    if(n > 0) {   // ระยะกำไรระหว่างถือ เฉลี่ยต่อไม้
       double s_min = 0.0, s_max = 0.0, s_avg = 0.0;
       for(int i = 0; i < ArraySize(g_rt); i++) {
@@ -2986,15 +2331,13 @@ string ReplayCSVName() { return "7LCEA_Replay_" + _Symbol + ".csv"; }
 
 string ReplayReasonCode(int r) {
    switch(r) {
-      case RX_TIME: return "TIME";
-      case RX_SL:   return "SL";
-      case RX_WEEK: return "WEEKCLOSE";
-      case RX_PEND: return "PENDING";
-      case RX_EXP:  return "EXPIRED";
-      case RX_LOCK:   return "LOCK";
-      case RX_FLIP:   return "BOTH_CUT";
-      case RX_TRAIL:  return "TRAIL";
-      case RX_TP:     return "TP";
+      case RX_SL:    return "SL";
+      case RX_TRAIL: return "TRAIL";
+      case RX_TP:    return "TP";
+      case RX_WEEK:  return "WEEKCLOSE";
+      case RX_PEND:  return "PENDING";
+      case RX_EXP:   return "EXPIRED";
+      case RX_CXL:   return "CANCELLED";
    }
    return "OPEN";
 }
@@ -3024,31 +2367,28 @@ void ReplayWriteCSV(int done) {
    string fn = ReplayCSVName();
    int h = FileOpen(fn, FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(h == INVALID_HANDLE) { PrintFormat("⚠️ เขียนไฟล์ %s ไม่สำเร็จ (error %d)", fn, GetLastError()); return; }
-   FileWriteString(h, "set_id,order_kind,signal_time,signal_side,order_price,sl_mode," +
-                      "time_in,side,tier,max_tier,bar_seq,lot,price_in,sl_peak,sl_init_pts,z_reg,z_sma,ext_zreg,ext_zsma,z_float," +
-                      "spd_any_t2_sec,spd_any_t3_sec,spd_any_t4_sec,spd_any_from_open,spd_any_rate_t2,k2,k2_max," +
+   FileWriteString(h, "set_id,system,order_kind,signal_time,signal_side,order_price,time_in,side,tier,bar_seq,lot,price_in,sl_init,sl_init_pts,tp_price," +
+                      "z_signal,z_ext,v_signal,a_signal,z_float,spd_any_t2_sec,spd_any_t3_sec,spd_any_t4_sec,spd_any_from_open,spd_any_rate_t2," +
                       "zreg_bar_open,zreg_bar_high,zreg_bar_low,zsma_bar_open,zsma_bar_high,zsma_bar_low," +
-                      "time_out,exit,hold_sec,pnl_pts,usd,profit_min_pts,profit_max_pts,profit_avg_pts,profit_max_sec,lock_on_sec,lock_level,long_mode,fill_role,tp_price\r\n");
+                      "time_out,exit,hold_sec,pnl_pts,usd,profit_min_pts,profit_max_pts,profit_avg_pts,profit_max_sec,trail_on_sec,trail_lock_pts\r\n");
    for(int i = 0; i < ArraySize(g_rt); i++) {
       if(!RDone(g_rt[i].reason)) continue;
-      string ln = StringFormat("%d,%s,%s,%s,%s,%s,", g_rt[i].set_id, (g_rt[i].kind == 0 ? "COUNTER" : (g_rt[i].kind == 1 ? "TREND" : (g_rt[i].kind == 2 ? "T5_MARKET" : "S2_MARKET"))),
+      string ln = StringFormat("%d,%s,%s,%s,%s,%s,", g_rt[i].set_id, SysTag(g_rt[i].sys), (g_rt[i].kind == 0 ? "COUNTER" : "TREND"),
                                TimeToString((datetime)(g_rt[i].msc_sig / 1000), TIME_DATE|TIME_SECONDS), (g_rt[i].sig_dir == -1 ? "UP" : "DOWN"),
-                               DoubleToString(g_rt[i].p_order, _Digits), SLModeCode(g_rt[i].sl_mode));
-      ln += StringFormat("%s,%s,%d,%d,%d,%.2f,%s,%s,%.0f,%.3f,%.3f,%.3f,%.3f,",
-                               TimeToString((datetime)(g_rt[i].msc_in / 1000), TIME_DATE|TIME_SECONDS), (g_rt[i].dir == -1 ? "SELL" : "BUY"),
-                               g_rt[i].stage, g_rt[i].max_tier, g_rt[i].bar_seq, g_rt[i].lot, DoubleToString(g_rt[i].p_in, _Digits),
-                               DoubleToString(g_rt[i].peak, _Digits),
-                               PriceToPts(MathAbs(g_rt[i].sl0 - g_rt[i].p_in)), g_rt[i].zr, g_rt[i].zs, g_rt[i].ext_r, g_rt[i].ext_s);
-      ln += StringFormat("%.3f,", g_rt[i].z_float);
-      bool so = g_rt[i].ss_ok;
-      ln += CsvSpeedAny(so, g_rt[i].ss.sp) + CsvNum(so, g_rt[i].ss.k2, 0) + "," + CsvNum(so, g_rt[i].ss.k2_max, 0) + ",";
+                               DoubleToString(g_rt[i].p_order, _Digits));
+      ln += StringFormat("%s,%s,%d,%d,%.2f,%s,%s,%.0f,%s,",
+                         TimeToString((datetime)(g_rt[i].msc_in / 1000), TIME_DATE|TIME_SECONDS), (g_rt[i].dir == -1 ? "SELL" : "BUY"),
+                         g_rt[i].stage, g_rt[i].bar_seq, g_rt[i].lot, DoubleToString(g_rt[i].p_in, _Digits), DoubleToString(g_rt[i].sl0, _Digits),
+                         PriceToPts(MathAbs(g_rt[i].sl0 - g_rt[i].p_in)), (g_rt[i].tp > 0.0 ? DoubleToString(g_rt[i].tp, _Digits) : ""));
+      ln += StringFormat("%.3f,%.3f,%.4f,%.4f,%.3f,", g_rt[i].z_sig, g_rt[i].ext, g_rt[i].v_sig, g_rt[i].a_sig, g_rt[i].z_float);
+      ln += CsvSpeedAny(g_rt[i].ss_ok, g_rt[i].ss.sp);
       ln += StringFormat("%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,", g_rt[i].zb[0], g_rt[i].zb[1], g_rt[i].zb[2], g_rt[i].zb[3], g_rt[i].zb[4], g_rt[i].zb[5]);
-      ln += StringFormat("%s,%s,%d,%.0f,%.2f,%.0f,%.0f,%.0f,%d,%s,%d,%d,%d,%s\r\n",
+      ln += StringFormat("%s,%s,%d,%.0f,%.2f,%.0f,%.0f,%.0f,%d,%s,%s\r\n",
                          TimeToString((datetime)(g_rt[i].msc_out / 1000), TIME_DATE|TIME_SECONDS), ReplayReasonCode(g_rt[i].reason),
                          (int)((g_rt[i].msc_out - g_rt[i].msc_in) / 1000), g_rt[i].pnl, g_rt[i].usd,
                          PriceToPts(g_rt[i].mae), PriceToPts(g_rt[i].mfe), ProfitAvgPts(i), (int)((g_rt[i].mfe_msc - g_rt[i].msc_in) / 1000),
-                         (g_rt[i].lock_on_msc > 0 ? IntegerToString((g_rt[i].lock_on_msc - g_rt[i].msc_in) / 1000) : ""), g_rt[i].lock_lv,
-                         g_rt[i].mode, g_rt[i].role, (g_rt[i].tp > 0.0 ? DoubleToString(g_rt[i].tp, _Digits) : ""));
+                         (g_rt[i].lock_on_msc > 0 ? IntegerToString((g_rt[i].lock_on_msc - g_rt[i].msc_in) / 1000) : ""),
+                         (g_rt[i].lock != 0.0 ? DoubleToString(PriceToPts(g_rt[i].lock), 0) : ""));
       FileWriteString(h, ln);
    }
    FileClose(h);
@@ -3072,9 +2412,8 @@ void ReplayWriteSetsCSV(int done) {
    string fn = ReplaySetsCSVName();
    int h = FileOpen(fn, FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(h == INVALID_HANDLE) { PrintFormat("⚠️ เขียนไฟล์ %s ไม่สำเร็จ (error %d)", fn, GetLastError()); return; }
-   FileWriteString(h, "set_id,signal_time,signal_side,tier,max_tier,lot,z_reg,z_sma,ext_zreg,ext_zsma,z_float,bar_extreme," +
-                      "spd_any_t2_sec,k2," +
-                      "counter_price,counter_sl,counter_sl_mode,trend_price,trend_sl,trend_sl_mode,filled," +
+   FileWriteString(h, "set_id,system,signal_time,signal_side,tier,lot,z_signal,z_ext,v_signal,a_signal,z_float,spd_any_t2_sec," +
+                      "counter_price,trend_price,filled," +
                       "counter_filled,counter_time_in,counter_price_in,counter_exit,counter_pnl_pts,counter_usd," +
                       "trend_filled,trend_time_in,trend_price_in,trend_exit,trend_pnl_pts,trend_usd,set_usd\r\n");
    for(int i = 0; i < ArraySize(g_rt); i++) {
@@ -3082,15 +2421,12 @@ void ReplayWriteSetsCSV(int done) {
       int r = SetResult(i);
       if(r == 0) continue;
       int c = i, f = i + 1;
-      string ln = StringFormat("%d,%s,%s,%d,%d,%.2f,%.3f,%.3f,%.3f,%.3f,%.3f,%s,",
-                               g_rt[c].set_id, TimeToString((datetime)(g_rt[c].msc_sig / 1000), TIME_DATE|TIME_SECONDS),
-                               (g_rt[c].sig_dir == -1 ? "UP" : "DOWN"), g_rt[c].stage, g_rt[c].max_tier, g_rt[c].lot,
-                               g_rt[c].zr, g_rt[c].zs, g_rt[c].ext_r, g_rt[c].ext_s, g_rt[c].z_float, DoubleToString(g_rt[c].peak, _Digits));
-      bool so = g_rt[c].ss_ok;
-      ln += CsvNum(so && g_rt[c].ss.sp.sec[0] >= 0, g_rt[c].ss.sp.sec[0], 0) + "," + CsvNum(so, g_rt[c].ss.k2, 0) + ",";
-      ln += StringFormat("%s,%s,%s,%s,%s,%s,%s,", DoubleToString(g_rt[c].p_order, _Digits), DoubleToString(g_rt[c].sl0, _Digits),
-                         SLModeCode(g_rt[c].sl_mode), DoubleToString(g_rt[f].p_order, _Digits), DoubleToString(g_rt[f].sl0, _Digits),
-                         SLModeCode(g_rt[f].sl_mode), SetResultCode(r));
+      string ln = StringFormat("%d,%s,%s,%s,%d,%.2f,%.3f,%.3f,%.4f,%.4f,%.3f,%s,",
+                               g_rt[c].set_id, SysTag(g_rt[c].sys), TimeToString((datetime)(g_rt[c].msc_sig / 1000), TIME_DATE|TIME_SECONDS),
+                               (g_rt[c].sig_dir == -1 ? "UP" : "DOWN"), g_rt[c].stage, g_rt[c].lot, g_rt[c].z_sig, g_rt[c].ext,
+                               g_rt[c].v_sig, g_rt[c].a_sig, g_rt[c].z_float,
+                               CsvNum(g_rt[c].ss_ok && g_rt[c].ss.sp.sec[0] >= 0, g_rt[c].ss.sp.sec[0], 0));
+      ln += StringFormat("%s,%s,%s,", DoubleToString(g_rt[c].p_order, _Digits), DoubleToString(g_rt[f].p_order, _Digits), SetResultCode(r));
       ln += CsvLeg(c) + CsvLeg(f) + DoubleToString(g_rt[c].usd + g_rt[f].usd, 2) + "\r\n";
       FileWriteString(h, ln);
    }
@@ -3158,7 +2494,7 @@ void ReplayStep() {
       g_rp_caught = true;
       g_barz_bar  = 0;   // เล่นซ้ำครบ → วาดป้าย Z บนแท่งใหม่ทั้งชุด (มีความเร็ว Z ของแท่งย้อนหลังแล้ว)
    }
-   if(g_rp_caught) ReplayTimeEvents(now_msc);   // เวลาผ่านไปโดยไม่มี tick (ปิดสัปดาห์ / ยิงหลังครบเวลาเฝ้า)
+   if(g_rp_caught) ReplayTimeEvents(now_msc);   // เวลาผ่านไปโดยไม่มี tick (Stop หมดอายุ / ปิดสัปดาห์)
 
    g_rp_status = g_rp_caught
                  ? StringFormat("✅ ครบแล้ว + เดินต่อแบบสด (%I64d ticks)", g_rp_ticks)
@@ -3282,9 +2618,11 @@ void UpdateLiveZLabel(double bid) {
    }
 
    string text = StringFormat("R %+.2f | S %+.2f ▶", g_z_reg, g_z_sma);
-   long now_msc = NowMsc();
-   if(g_wsell.active)      text = "SELL " + WatchShortText(g_wsell, now_msc) + "  |  " + text;
-   else if(g_wbuy.active)  text = "BUY "  + WatchShortText(g_wbuy,  now_msc) + "  |  " + text;
+   for(int k = 0; k < 4; k++) {   // กำลังเฝ้า → แสดงระบบ / ฝั่ง / ระดับ / ความเร็ว
+      if(!g_w[k].active) continue;
+      text = StringFormat("%s %s %s v %+.2f", SysTag(k / 2), ((k % 2 == 0) ? "SELL" : "BUY"), StageTag(g_w[k].tier), g_w[k].v) + "  |  " + text;
+      break;
+   }
 
    int x = 0, y = 0;
    if(!ChartTimePriceToXY(0, 0, iTime(_Symbol, PERIOD_CURRENT, 0), bid, x, y)) return;
@@ -3309,79 +2647,31 @@ void UpdateLiveZLabel(double bid) {
    ObjectSetString(0,  LABEL_LIVE_Z, OBJPROP_TEXT, text);
    ObjectSetInteger(0, LABEL_LIVE_Z, OBJPROP_COLOR, LiveZColor(g_z));
    ObjectSetString(0,  LABEL_LIVE_Z, OBJPROP_TOOLTIP,
-                   StringFormat("Z_reg %+.3f (กลาง %s) | Z_SMA %+.3f (SMA20 %s) | T2 ลอย > %.1f + ตัวใด > %.2f / T3 ตัวใด > %.2f / T4 ตัวใด > %.2f / T5 แตะ > %.2f",
+                   StringFormat("Z_reg %+.3f (กลาง %s) | Z_SMA %+.3f (SMA20 %s) | T2 ลอย > %.1f + Z > %.2f / T3 > %.2f / T4 > %.2f (REG ใช้ Z_reg, SMA ใช้ Z_SMA)",
                                 g_z_reg, DoubleToString(g_center, _Digits), g_z_sma, DoubleToString(g_sma_mean, _Digits),
-                                InpFloatMin, InpT2_Z, InpT3_Z, InpT4_Z, InpT5_Z));
+                                InpFloatMin, InpT2_Z, InpT3_Z, InpT4_Z));
 
    g_live_z_text = text;
    g_live_z_y    = y;
 }
 
 
-string WatchShortText(const WatchState &w, long now_msc) {
-   double left = (double)(WatchDeadline(w) - now_msc) / 1000.0;
-   if(left < 0.0) left = 0.0;
-   return StringFormat("เฝ้า %s ยิงใน %.1f วิ", StageTag(w.tier), left);
-}
-
-string WatchText(const WatchState &w, bool is_sell, long now_msc) {
-   string   sg   = is_sell ? "+" : "−";
-   int      dir  = is_sell ? -1 : 1;
-   double   zf   = ZFloat(dir, g_bar0_fz);
-   string   hold = SetActive() ? " | ⏸️ ชุด T2-T4 ยังไม่จบ (ชุดนี้ยังไม่หาสัญญาณใหม่)"
-                 : (SetBarUsed(g_set_bar, g_zbar_time) ? " | ⏸️ แท่งนี้วางชุด T2-T4 ไปแล้ว (1 ชุด/แท่ง)" : "");
-   if(w.active) {
-      double left = (double)(WatchDeadline(w) - now_msc) / 1000.0;
-      if(left < 0.0) left = 0.0;
-      string need = (w.tier == 4) ? StringFormat("Z ตัวใด > %s%.2f, รอ %d วิ", sg, InpT4_Z, InpT4_Sec)
-                  : (w.tier == 3) ? StringFormat("Z ตัวใด > %s%.2f, รอ %d วิ", sg, InpT3_Z, InpT3_Sec)
-                  : StringFormat("ลอย > %.1f + Z ตัวใด > %s%.2f, รอ %d วิ", InpFloatMin, sg, InpT2_Z, InpT2_Sec);
-      double dist = PtsToPrice(InpStopDist_Pts);
-      double bid  = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
-      return StringFormat("👀 เฝ้า %s (%s, Lot %.2f) | สุดขั้ว R %+.2f / S %+.2f | ยอดอ้างอิง %s | ถ้าวางตอนนี้: สวน %s @ %s (SL %s) / ตาม %s @ %s (SL คงที่ %.0f) | ไม่มียอดใหม่ (≥ %.0f จุด) มา %.1f วิ → วางในอีก %.1f วิ%s",
-                          StageTag(w.tier), need, TierLot(w.tier), w.ext_r, w.ext_s, DoubleToString(w.ext_px, _Digits),
-                          (dir == -1 ? "SELL STOP" : "BUY STOP"), DoubleToString(dir == -1 ? bid - dist : ask + dist, _Digits),
-                          DoubleToString(SLPrice(dir, g_bar0_hi, g_bar0_lo), _Digits),
-                          (dir == -1 ? "BUY STOP" : "SELL STOP"), DoubleToString(dir == -1 ? ask + dist : bid - dist, _Digits),
-                          InpTrendSL_Pts, InpNoNewExt_Pts, (double)(now_msc - w.last_new) / 1000.0, left, hold);
-   }
-   string t2  = !g_en[2] ? "T2 ปิดปุ่ม"
-              : (InpFloatFilter && zf <= InpFloatMin) ? StringFormat("T2 ปิด (ลอย %+.2f ≤ %.2f)", zf, InpFloatMin)
-              : StringFormat("T2 Z ตัวใด > %s%.2f", sg, InpT2_Z);
-   string t34 = StringFormat("%s / %s", (g_en[3] ? StringFormat("T3 Z ตัวใด > %s%.2f", sg, InpT3_Z) : "T3 ปิดปุ่ม"),
-                             (g_en[4] ? StringFormat("T4 > %s%.2f", sg, InpT4_Z) : "T4 ปิดปุ่ม"));
-   return StringFormat("✅ รอ %s | %s (Z_float %+.2f)%s", t2, t34, zf, hold);
-}
-
-// ชุด T5 บน Dashboard
-string T5Text(datetime now) {
-   if(!g_en[5]) return "⛔ ปิดปุ่ม";
-   string s = StringFormat("แตะ |Z| > %.1f ในแท่ง → เปิดแท่งใหม่ Market สวน (Lot %.2f, SL %.0f)", InpT5_Z, TierLot(5), InpT5_SL_Pts);
-   if(g_t5_pend_dir != 0)
-      s += StringFormat(" | 🔔 รอเปิด %s (แท่งก่อนแตะ %+.2f, ลองได้อีก %d วิ)", (g_t5_pend_dir == -1 ? "SELL" : "BUY"), g_t5_pend_z,
-                        (int)MathMax((long)0, (long)(g_t5_pend_until - now)));
-   if(g_t5_cur_dir != 0) s += StringFormat(" | แท่งนี้แตะแล้ว %+.2f → เปิด %s แท่งถัดไป", g_t5_cur_z, (g_t5_cur_dir == -1 ? "SELL" : "BUY"));
-   if(SysPositions(2) > 0) s += " | ถือ T5 อยู่ (ไม่เปิดซ้อน)";
-   return s;
-}
-
-// ชุด S2 บน Dashboard
-string S2Text(long now_msc) {
-   if(!g_en[6]) return "⛔ ปิดปุ่ม";
-   if(!g_s2.ok) return "รอข้อมูลแท่ง";
-   string s = StringFormat("แท่งก่อน Z ที่ High %+.2f / Low %+.2f (เกณฑ์ %.1f) | ", g_s2.p_zhi, g_s2.p_zlo, InpS2_PrevZ);
-   if(g_s2.done) return s + "เปิด / ทิ้งแล้วในแท่งนี้";
-   string st = "";
-   for(int k = 0; k < 2; k++) {
-      if(!S2Armed(g_s2, k)) continue;
-      string side = (k == 0) ? "SELL ไส้บน" : "BUY ไส้ล่าง";
-      if(g_s2.cancel[k])  st += side + " ยกเลิก (ทะลุยอดแท่งก่อน) ";
-      else if(g_s2.sb[k]) st += StringFormat("%s สแตนบาย ยิงในอีก %.1f วิ ", side, MathMax(0.0, (S2Deadline(g_s2, k) - now_msc) / 1000.0));
-      else                st += StringFormat("%s รอราคาเข้าไส้ %s ", side, DoubleToString((k == 0) ? MathMax(g_s2.p_open, g_s2.p_close) : MathMin(g_s2.p_open, g_s2.p_close), _Digits));
-   }
-   if(st == "") st = "แท่งก่อนไม่ถึงเกณฑ์";
-   if(SysPositions(3) > 0) st += "| ถือ S2 อยู่ (ไม่เปิดซ้อน)";
-   return s + st;
+// สถานะเฝ้าของ 1 ระบบ 1 ฝั่ง บน Dashboard
+string WatchLine(int sys, int sd) {
+   int    wi  = sys * 2 + sd;
+   int    dir = (sd == 0) ? -1 : 1;
+   string sg  = (sd == 0) ? "+" : "−";
+   if(!g_en[5 + sys]) return "ปิดปุ่ม";
+   if(g_blk[wi] == g_zbar_time) return "⛔ ติดตัวกรอง หยุดจนจบแท่ง";
+   WatchState w;
+   w = g_w[wi];
+   if(w.active)
+      return StringFormat("👀 เฝ้า %s (Z %+.2f สุดขั้ว %+.2f) | ความเร็ว %s | ความเร่ง %s%s → วางเมื่อความเร็ว ≤ 0 และความเร่ง ≤ 0",
+                          StageTag(w.tier), w.z, w.ext, (w.vok ? StringFormat("%+.3f Z/วิ", w.v) : "รอตัวอย่าง"),
+                          (w.vok ? StringFormat("%+.3f Z/วิ²", w.a) : "-"), (w.rising ? " (เคยพุ่งแล้ว)" : " (รอเห็นพุ่ง)"));
+   double zf = ZFloat(dir, g_bar0_fz);
+   string t2 = !g_en[2] ? "T2 ปิด" : ((InpFloatFilter && zf <= InpFloatMin) ? StringFormat("T2 ปิด (ลอย %+.2f)", zf) : StringFormat("T2 > %s%.1f", sg, InpT2_Z));
+   return StringFormat("รอ %s / %s / %s", t2, (g_en[3] ? StringFormat("T3 > %s%.1f", sg, InpT3_Z) : "T3 ปิด"), (g_en[4] ? StringFormat("T4 > %s%.1f", sg, InpT4_Z) : "T4 ปิด"));
 }
 
 string PositionLines(double bid, double ask, datetime now) {
@@ -3392,10 +2682,11 @@ string PositionLines(double bid, double ask, datetime now) {
       datetime setup = (datetime)OrderGetInteger(ORDER_TIME_SETUP);
       long     left  = (long)(setup + (datetime)(InpStopExpire_Min * 60) - now);
       bool     buy   = (OrderGetInteger(ORDER_TYPE) == ORDER_TYPE_BUY_STOP);
-      out += StringFormat("\n  ⏳ #%I64u %s %s %.2f @ %s | SL %s | ยกเลิกถ้ายังไม่ถูกเกี่ยวในอีก %s",
+      out += StringFormat("\n  ⏳ #%I64u %s %s %.2f @ %s | SL %s | TP %s | ยกเลิกถ้ายังไม่ถูกเกี่ยวในอีก %s",
                           ticket, KindFromComment(OrderGetString(ORDER_COMMENT)), (buy ? "BUY STOP" : "SELL STOP"),
                           OrderGetDouble(ORDER_VOLUME_CURRENT), DoubleToString(OrderGetDouble(ORDER_PRICE_OPEN), _Digits),
-                          DoubleToString(OrderGetDouble(ORDER_SL), _Digits), FormatDuration(MathMax(0, left)));
+                          DoubleToString(OrderGetDouble(ORDER_SL), _Digits), DoubleToString(OrderGetDouble(ORDER_TP), _Digits),
+                          FormatDuration(MathMax(0, left)));
    }
    for(int i = PositionsTotal() - 1; i >= 0; i--) {
       ulong ticket = PositionGetTicket(i);
@@ -3405,43 +2696,20 @@ string PositionLines(double bid, double ask, datetime now) {
       double   sl     = PositionGetDouble(POSITION_SL);
       datetime opened = (datetime)PositionGetInteger(POSITION_TIME);
       double   prof   = is_buy ? PriceToPts(bid - open) : PriceToPts(open - ask);
-      string st = "";
-      int    sys = SysOfComment(PositionGetString(POSITION_COMMENT)), mode = 0;
+      string   st     = "";
       for(int k = ArraySize(g_pm) - 1; k >= 0; k--) {
          if(g_pm[k].tk != ticket) continue;
-         mode = g_pm[k].mode;
          st = StringFormat(" | สูงสุด %+.0f", PriceToPts(g_pm[k].mfe));
-         if(sys == 3) break;
-         if(mode == 1) st += " | 🏃 วิ่งยาว";
-         if(g_pm[k].role == 1) st += " | 📈 ตามน้ำหลังขาสวนถูกตัด";
-         if(g_pm[k].role == 2) st += " | 🔁 ขาสวนหลังขาตาม";
-         double lk = (sl > 0.0) ? (is_buy ? PriceToPts(sl - open) : PriceToPts(open - sl)) : 0.0;
-         if(g_pm[k].lock_lv == 4)    st += StringFormat(" | 🛡️ ไล่จี้ ล็อก %+.0f", lk);
-         else if(g_pm[k].lock_lv > 0) st += StringFormat(" | 🛡️ เกราะขั้น %d ล็อก %+.0f", g_pm[k].lock_lv, lk);
-         else if(mode == 1)                     st += StringFormat(" | ไล่จี้เมื่อกำไรถึง %.0f", InpLongTrailStart_Pts);
-         else if(LongEligible(sys, g_pm[k].both)) st += StringFormat(" | วิ่งยาวเมื่อกำไรถึง %.0f", InpLongMode_Pts);
-         else st += StringFormat(" | เกราะเมื่อกำไรถึง %.0f", InpLock1_Trig_Pts);
+         if(g_pm[k].lock != 0.0) st += StringFormat(" | 🛡️ โล่ล็อก %+.0f", PriceToPts(g_pm[k].lock));
+         else st += StringFormat(" | โล่เมื่อกำไรถึง %.0f", InpTrailStart_Pts);
          break;
       }
-      string ex = (sys == 3) ? StringFormat("TP %s", DoubleToString(PositionGetDouble(POSITION_TP), _Digits))
-                             : "ตัดจบในอีก " + FormatDuration(MathMax(0, (long)(ExitTimeOfN(opened, (mode == 1) ? InpLongExitBars : InpExitBars) - now)));
-      out += StringFormat("\n  #%I64u %s %s %.2f @ %s | กำไร %+.0f จุด | SL %s | ถือ %s | %s%s",
+      out += StringFormat("\n  #%I64u %s %s %.2f @ %s | กำไร %+.0f จุด | SL %s | TP %s | ถือ %s%s",
                           ticket, KindFromComment(PositionGetString(POSITION_COMMENT)), (is_buy ? "BUY" : "SELL"), PositionGetDouble(POSITION_VOLUME),
-                          DoubleToString(open, _Digits), prof, DoubleToString(sl, _Digits), FormatDuration((long)(now - opened)), ex, st);
+                          DoubleToString(open, _Digits), prof, DoubleToString(sl, _Digits), DoubleToString(PositionGetDouble(POSITION_TP), _Digits),
+                          FormatDuration((long)(now - opened)), st);
    }
    return out;
-}
-
-// สถิติ tick ของแท่งปัจจุบันแบบอ่านง่าย (log ตอนวางชุดออเดอร์)
-string LiveStatText(int side) {
-   BarSpeed bs;
-   if(!SpeedOf(CurrentZBarTime(), bs)) return "ยังไม่มีข้อมูล tick";
-   SideStat st;
-   st = bs.sd[side];
-   double rate = SpeedRate(st.sp, 0);
-   return StringFormat("เร็ว (จาก Z %.1f) %s%s · K2 %d · Z สูงสุด %+.2f",
-                       InpSpeedFromZ, SpeedLong(st.sp), (rate >= 0.0 ? StringFormat(" (%.2f Z/วิ)", rate) : ""), st.k2,
-                       (st.peak_z > -90.0 ? st.peak_z : 0.0));
 }
 
 void UpdateDashboard(int ts, datetime now) {
@@ -3456,23 +2724,31 @@ void UpdateDashboard(int ts, datetime now) {
                      g_z_reg, DoubleToString(g_center, _Digits), PriceToPts(g_sigma), (g_sigma_floor ? " พื้น" : ""),
                      g_z_sma, DoubleToString(g_sma_mean, _Digits), PriceToPts(g_sma_sd), g_z_reg - g_z_sma)
       : "รอข้อมูลแท่งเทียน...";
+   string vel_str = "";
+   for(int sys = 0; sys < 2; sys++) {
+      double vel, acc;
+      bool   ok = VelCalc(g_vel[sys], vel, acc);
+      vel_str += StringFormat("%s%s v %s a %s", (sys == 0 ? "" : "  |  "), SysTag(sys),
+                              (ok ? StringFormat("%+.3f", vel) : "-"), (ok ? StringFormat("%+.3f", acc) : "-"));
+   }
    string news_str = NextNewsText(now);
 
-   long   now_msc = NowMsc();
-   string msg = StringFormat("=== 📊 7-Lines Counter EA v14.92 (%s T2 ลอย>%.2f Z>%.1f %d วิ | %s T3 >%.1f %d วิ | %s T4 >%.1f %d วิ | ยอดใหม่ ≥%.0f | Stop ±%.0f: สวน SL ยอด±%.0f / ตาม SL %.0f | %s T5 แตะ>%.1f → แท่งใหม่ SL %.0f | %s S2 แท่งก่อน>%.1f ไส้ %d วิ SL ยอด (%.0f–%.0f) TP %.1fR | ตัดจบ %d แท่ง | Stop อายุ %d นาที | เกราะ (ขาสวนหลังขาตาม) %.0f→+%.0f / %.0f→+%.0f / %.0f→+%.0f | วิ่งยาว ≥%.0f (ไม่มีเกราะ): ไล่จี้ %.0f เมื่อ ≥%.0f ตัดจบ %d แท่ง) ===\n",
-                             (g_en[2] ? "✅" : "⛔"), InpFloatMin, InpT2_Z, InpT2_Sec, (g_en[3] ? "✅" : "⛔"), InpT3_Z, InpT3_Sec,
-                             (g_en[4] ? "✅" : "⛔"), InpT4_Z, InpT4_Sec, InpNoNewExt_Pts, InpStopDist_Pts, InpSLPeak_Pts, InpTrendSL_Pts,
-                             (g_en[5] ? "✅" : "⛔"), InpT5_Z, InpT5_SL_Pts, (g_en[6] ? "✅" : "⛔"), InpS2_PrevZ, InpS2_NoNewSec, InpS2_MinSL_Pts, InpS2_MaxSL_Pts, InpS2_RR,
-                             InpExitBars, InpStopExpire_Min, InpLock1_Trig_Pts, InpLock1_Pts, InpLock2_Trig_Pts, InpLock2_Pts, InpLock3_Trig_Pts, InpLock3_Pts,
-                             InpLongMode_Pts, InpLongTrail_Pts, InpLongTrailStart_Pts, InpLongExitBars);
+   string msg = StringFormat("=== 📊 7-Lines Counter EA v15.00 (%s REG | %s SMA | %s T2 ลอย>%.2f Z>%.1f | %s T3 >%.1f | %s T4 >%.1f | ความเร็วฟิต %d วิ | Stop ±%.0f อายุ %d นาที | SL ราคา Stop อีกฝั่ง | โล่ %.0f→ห่าง %.0f ทุก %.0f สูงสุด +%.0f | TP %.0f%s) ===\n",
+                             (g_en[5] ? "✅" : "⛔"), (g_en[6] ? "✅" : "⛔"), (g_en[2] ? "✅" : "⛔"), InpFloatMin, InpT2_Z, (g_en[3] ? "✅" : "⛔"), InpT3_Z,
+                             (g_en[4] ? "✅" : "⛔"), InpT4_Z, InpVelWin_Sec, InpStopDist_Pts, InpStopExpire_Min,
+                             InpTrailStart_Pts, InpTrailDist_Pts, InpTrailStep_Pts, InpTrailMaxLock_Pts, InpTP_Pts, (g_en[7] ? " | 1 ชุด/แท่ง" : ""));
    msg += StringFormat("Z (%s, %d) : %s\n", EnumToString(InpZ_Timeframe), InpZ_Period, z_str);
+   msg += "ความเร็ว / ความเร่ง (Z/วิ, Z/วิ²) : " + vel_str + "\n";
    if(news_str != "") msg += "ข่าว : " + news_str + "\n";
-   msg += "SELL : " + WatchText(g_wsell, true,  now_msc) + "\n";
-   msg += "BUY  : " + WatchText(g_wbuy,  false, now_msc) + "\n";
-   msg += "T5   : " + T5Text(now) + "\n";
-   msg += "S2   : " + S2Text(now_msc) + "\n";
-   msg += StringFormat("ออเดอร์ : BUY %d / SELL %d | สเปรด %.0f / %.0f จุด\n",
-                       buys, sells, PriceToPts(ask - bid), InpMaxSpread_Pts);
+   string hold = SetActive() ? "⏸️ ชุดยังไม่จบ (ยังไม่หาสัญญาณใหม่)" : (SetBarUsed(g_set_bar, g_zbar_time) ? "⏸️ แท่งนี้วางชุดไปแล้ว (1 ชุด/แท่ง)" : "");
+   if(hold != "") msg += hold + "\n";
+   else {
+      msg += "REG SELL : " + WatchLine(0, 0) + "\n";
+      msg += "REG BUY  : " + WatchLine(0, 1) + "\n";
+      msg += "SMA SELL : " + WatchLine(1, 0) + "\n";
+      msg += "SMA BUY  : " + WatchLine(1, 1) + "\n";
+   }
+   msg += StringFormat("ออเดอร์ : BUY %d / SELL %d | สเปรด %.0f / %.0f จุด\n", buys, sells, PriceToPts(ask - bid), InpMaxSpread_Pts);
    msg += "เวลาตลาด : " + TimeStateText(ts, now) + "\n";
    msg += "สถานะล่าสุด : " + g_last_status;
    if(InpShowReplay) msg += "\n" + ReplayStatsText();
@@ -3485,7 +2761,7 @@ void UpdateDashboard(int ts, datetime now) {
 }
 
 //====================================================================
-// 🔘 ปุ่มเปิด/ปิด T2-T5 / S2 + ป้ายไม้ไม่ซ้อนกัน
+// 🔘 ปุ่มเปิด/ปิด T2-T4 / REG / SMA / 1 ชุดต่อแท่ง + ป้ายไม้ไม่ซ้อนกัน
 //====================================================================
 // เวลาภายในแท่ง (TF ของ Z) เช่น "น.07:32" = นาทีที่ 7 วินาทีที่ 32 นับจากเปิดแท่ง
 string BarMinText(datetime t) {
@@ -3497,8 +2773,8 @@ const string BTN_PREFIX = "7LCEA_BTN_T";
 const string PANEL_PREFIX = "7LCEA_PN_";
 const int    LAYOUT_MAX_SHIFT = 3;   // ป้ายบนแท่งเลื่อนออกจากแท่งได้ไม่เกินกี่แถว (เกิน = ซ่อน)
 
-// ชื่อปุ่ม: 2-5 = T2-T5, 6 = S2, 7 = 1 ชุด/แท่ง
-string BtnTag(int t) { return (t == 7) ? "1/แท่ง" : ((t == 6) ? "S2" : StageTag(t)); }
+// ชื่อปุ่ม: 2-4 = T2-T4, 5 = REG, 6 = SMA, 7 = 1 ชุด/แท่ง
+string BtnTag(int t) { return (t == 7) ? "1/แท่ง" : ((t == 6) ? "SMA" : ((t == 5) ? "REG" : StageTag(t))); }
 
 string TierGVName(int tier) { return StringFormat("7LCEA_%s_%I64d_T%d", _Symbol, InpMagic, tier); }
 
@@ -3507,7 +2783,7 @@ void TierEnableInit() {
    int  r       = UninitializeReason();
    bool restore = (r == REASON_CHARTCHANGE || r == REASON_RECOMPILE || r == REASON_ACCOUNT);
    ArrayInitialize(g_en, false);
-   g_en[2] = InpEnableT2; g_en[3] = InpEnableT3; g_en[4] = InpEnableT4; g_en[5] = InpEnableT5; g_en[6] = InpEnableS2; g_en[7] = InpOneSetPerBar;
+   g_en[2] = InpEnableT2; g_en[3] = InpEnableT3; g_en[4] = InpEnableT4; g_en[5] = InpEnableREG; g_en[6] = InpEnableSMA; g_en[7] = InpOneSetPerBar;
    for(int t = 2; t <= 7; t++) {
       if(restore && GlobalVariableCheck(TierGVName(t))) g_en[t] = (GlobalVariableGet(TierGVName(t)) > 0.5);
       GlobalVariableSet(TierGVName(t), g_en[t] ? 1.0 : 0.0);
@@ -3543,8 +2819,7 @@ void ToggleTier(int tier) {
    if(tier < 2 || tier > 7) return;
    g_en[tier] = !g_en[tier];
    GlobalVariableSet(TierGVName(tier), g_en[tier] ? 1.0 : 0.0);
-   WatchReset(g_wsell);
-   WatchReset(g_wbuy);
+   for(int k = 0; k < 4; k++) WatchReset(g_w[k]);
    ObjectsDeleteAll(0, OBJ_PREFIX + "RP_");
    ReplayReset();
    g_lay_sig     = "";
@@ -3562,7 +2837,7 @@ void SetLabelVisible(string name, bool vis) {
 
 // จัดป้ายที่มองเห็นไม่ให้ซ้อนกัน (ตามขนาดตัวอักษรจริงบนจอ) — จัดใหม่เมื่อซูม / เลื่อน / สเกลราคา / มีไม้ใหม่ / ป้ายเปลี่ยน
 //   1) ป้ายไม้ (Tick Replay + ไม้จริง): เรียงตามเวลา, ทับกัน → เลื่อนขึ้น/ลงทีละแถว + เส้นโยงจากจุดเข้าไม้
-//   2) ป้ายบนแท่ง: กลุ่มละ 1 แท่ง 1 ฝั่ง (แถว Z ติดแท่ง, แถวเร็ว / K2 ด้านนอก) จัดแท่งใหม่ก่อน, เลื่อนออกจากแท่งได้ไม่เกิน LAYOUT_MAX_SHIFT แถว
+//   2) ป้ายบนแท่ง: กลุ่มละ 1 แท่ง 1 ฝั่ง (แถว Z ติดแท่ง, แถวเร็วด้านนอก) จัดแท่งใหม่ก่อน, เลื่อนออกจากแท่งได้ไม่เกิน LAYOUT_MAX_SHIFT แถว
 //      ไม่มีที่ว่าง → ซ่อนป้ายนั้น (ค่าทั้งหมดดูได้ในกล่องรายละเอียดแท่ง)
 void LayoutLabels() {
    if(!g_draw) return;
@@ -3662,7 +2937,7 @@ void LayoutLabels() {
       placed++;
    }
 
-   // 4) ป้ายบนแท่ง (TF ของ Z) ในช่วงที่มองเห็น — กลุ่มละ 2 ป้าย (แถว Z ติดแท่ง, แถวเร็ว / K2 ด้านนอก)
+   // 4) ป้ายบนแท่ง (TF ของ Z) ในช่วงที่มองเห็น — กลุ่มละ 2 ป้าย (แถว Z ติดแท่ง, แถวเร็วด้านนอก)
    if(ArraySize(g_zl_names) == 0) return;
    MqlRates zb[];
    datetime t_l = t_vis - (datetime)PeriodSeconds(InpZ_Timeframe);
@@ -3743,7 +3018,7 @@ void LayoutLabels() {
 }
 
 //====================================================================
-// 🔎 กล่องรายละเอียดแท่ง (มุมซ้ายล่าง เหนือปุ่ม T2-T5): ชี้เมาส์ที่แท่ง → ค่าทั้งหมดของแท่งนั้น
+// 🔎 กล่องรายละเอียดแท่ง (มุมซ้ายล่าง เหนือปุ่ม): ชี้เมาส์ที่แท่ง → ค่าทั้งหมดของแท่งนั้น
 //   เหนือกลางแท่ง = ฝั่ง SELL (Z ขึ้น), ใต้กลางแท่ง = ฝั่ง BUY (Z ลง) | ไม่ได้ชี้ = แท่งปัจจุบัน ฝั่งที่ Z สูงกว่า
 //====================================================================
 void PanelAdd(string &L[], color &C[], string text, color clr) {
@@ -3789,10 +3064,9 @@ bool BuildPanel(datetime bar, string &L[], color &C[]) {
       double rate = SpeedRate(st.sp, 0);
       PanelAdd(L, C, StringFormat("เร็ว (Z ตัวใดก็ได้ จาก %.1f)    %s%s%s", InpSpeedFromZ, SpeedLong(st.sp),
                                   (rate >= 0.0 ? StringFormat("    อัตรา %.3f Z/วิ", rate) : ""), (bs.fresh ? "" : "    (เริ่มนับกลางแท่ง)")), InpClrPanelText);
-      PanelAdd(L, C, StringFormat("K2 (ทำยอดใหม่ใน %d วิ ก่อนยอดล่าสุด)    %d ครั้ง    สูงสุดในแท่ง %d", InpK2_Window_Sec, st.k2, st.k2_max), InpClrPanelText);
    }
-   else PanelAdd(L, C, "เร็ว / K2:  ไม่มีข้อมูล tick (เก่ากว่าช่วง Tick Replay)", InpClrBarZOther);
-   PanelAdd(L, C, StringFormat("ป้ายแถว 2:  เร็ว = วิ จาก Z %.1f ถึง %.1f · K2 · * = นับจากเปิดแท่ง", InpSpeedFromZ, InpT2_Z), InpClrBarZOther);
+   else PanelAdd(L, C, "เร็ว:  ไม่มีข้อมูล tick (เก่ากว่าช่วง Tick Replay)", InpClrBarZOther);
+   PanelAdd(L, C, StringFormat("ป้ายแถว 2:  เร็ว = วิ จาก Z %.1f ถึง %.1f · * = นับจากเปิดแท่ง", InpSpeedFromZ, InpT2_Z), InpClrBarZOther);
    return true;
 }
 
@@ -3881,19 +3155,15 @@ int OnInit() {
    if(InpZ_Period < 2) { Print("❌ Period ต้องอย่างน้อย 2"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpBarZBars < 1 || InpBarZBars > 20000) { Print("❌ InpBarZBars ต้องอยู่ระหว่าง 1-20000"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpReplayDays < 1 || InpReplayDays > 60) { Print("❌ InpReplayDays ต้องอยู่ระหว่าง 1-60"); return(INIT_PARAMETERS_INCORRECT); }
-   if(InpT2_Z <= 0.0 || InpT3_Z < InpT2_Z || InpT4_Z < InpT3_Z || InpT5_Z < InpT4_Z || InpT4_Sec < 0 || InpT5_RetrySec < 0 || InpT5_SL_Pts <= 0.0 ||
-      InpT2_Sec < 0 || InpT3_Sec < 0 || InpNoNewExt_Pts < 0.0 || InpTierLotStep < 0.0 || InpSpeedFromZ < 0.0 ||
-      InpS2_NoNewSec < 0 || InpS2_MinSL_Pts < 0.0 || InpS2_MaxSL_Pts < 0.0 || InpS2_RR <= 0.0 || InpS2_Lot <= 0.0) {
-      Print("❌ ค่า Z ระดับวิกฤต (ต้อง T2 ≤ T3 ≤ T4 ≤ T5) / เวลาเฝ้า / ยอดใหม่ / T5 / S2 / Lot ต่อระดับ / จุดเริ่มจับความเร็ว Z ไม่ถูกต้อง");
+   if(InpT2_Z <= 0.0 || InpT3_Z < InpT2_Z || InpT4_Z < InpT3_Z || InpTierLotStep < 0.0 || InpSpeedFromZ < 0.0 ||
+      InpVelWin_Sec < 3 || InpVelWin_Sec > VEL_CAP || InpVelMinSec < 1) {
+      Print("❌ ค่า Z ระดับวิกฤต (ต้อง T2 ≤ T3 ≤ T4) / หน้าต่างความเร็ว (3-64 วิ) / Lot ต่อระดับ / จุดเริ่มจับความเร็ว Z ไม่ถูกต้อง");
       return(INIT_PARAMETERS_INCORRECT);
    }
    if(InpLot <= 0.0) { Print("❌ Lot ไม่ถูกต้อง"); return(INIT_PARAMETERS_INCORRECT); }
-   if(InpStopDist_Pts <= 0.0 || InpSLPeak_Pts < 0.0 || InpExitBars < 0 || InpCounterMaxSL_Pts < 0.0 || InpTrendSL_Pts <= 0.0 ||
-      InpStopExpire_Min < 1 || InpLock1_Trig_Pts < 0.0 || InpLock2_Trig_Pts < 0.0 || InpLock3_Trig_Pts < 0.0 ||
-      (InpLock1_Trig_Pts > 0.0 && InpLock1_Pts >= InpLock1_Trig_Pts) || (InpLock2_Trig_Pts > 0.0 && InpLock2_Pts >= InpLock2_Trig_Pts) ||
-      (InpLock3_Trig_Pts > 0.0 && InpLock3_Pts >= InpLock3_Trig_Pts) ||
-      InpLongMode_Pts < 0.0 || InpLongTrailStart_Pts < 0.0 || InpLongTrail_Pts <= 0.0 || InpLongExitBars < 0 || InpTrailStep_Pts < 0.0) {
-      Print("❌ ระยะ Stop / SL / เพดาน SL / SL ตามน้ำ / โหมดวิ่งยาว / อายุ Stop / เกราะ (ระยะล็อกต้องน้อยกว่ากำไรที่สั่งขยับ) / จำนวนแท่งตัดจบ ไม่ถูกต้อง");
+   if(InpStopDist_Pts <= 0.0 || InpStopExpire_Min < 1 || InpTP_Pts < 0.0 || InpTrailStart_Pts < 0.0 || InpTrailDist_Pts < 0.0 ||
+      InpTrailStep_Pts < 0.0 || InpTrailMaxLock_Pts < 0.0) {
+      Print("❌ ระยะ Stop / อายุ Stop / TP / โล่ไล่จี้ ไม่ถูกต้อง");
       return(INIT_PARAMETERS_INCORRECT);
    }
    if(InpSigmaFloorMult < 0.0 || InpNewsBlock_Min < 0 || InpNoTradeAfterOpen_Min < 0 ||
@@ -3925,11 +3195,8 @@ int OnInit() {
    ArrayResize(g_spd_hist, 0);
    g_lbl_ver = 0; g_pn_bar = 0; g_pn_side = -1; g_pn_text = "";
 
-   WatchReset(g_wsell);
-   WatchReset(g_wbuy);
-   g_t5_cur_dir = 0; g_t5_cur_z = 0.0; g_t5_pend_dir = 0; g_t5_pend_z = 0.0; g_t5_pend_until = 0; g_t5_next_try = 0;
-   S2Clear(g_s2);
-   g_s2_next_try   = 0;
+   for(int k = 0; k < 4; k++) { WatchReset(g_w[k]); g_blk[k] = 0; }
+   VelReset(g_vel[0]); VelReset(g_vel[1]);
    g_set_bar       = 0;
    g_bar_changed   = false;
    g_last_tick_msc = 0;
@@ -3962,7 +3229,7 @@ int OnInit() {
    if(g_draw && InpShowBarPanel) ChartSetInteger(0, CHART_EVENT_MOUSE_MOVE, true);
    DrawTierButtons();
 
-   EventSetMillisecondTimer(200);   // งานเทรด (เกราะ / ตัดจบ / หมดอายุ / ยิงเมื่อครบเวลา) ทุก 200 ms, งานแสดงผลทุก 1 วินาที
+   EventSetMillisecondTimer(200);   // งานเทรด (โล่ / ยกเลิก Stop / ปิดสัปดาห์) ทุก 200 ms, งานแสดงผลทุก 1 วินาที
    return(INIT_SUCCEEDED);
 }
 
@@ -3978,19 +3245,17 @@ void OnTick() {
    g_last_tick_msc = (long)tk.time_msc;
    g_tick_local    = GetTickCount();   // นาฬิกาเสริม: เวลา tick + เวลาที่ผ่านไปในเครื่อง
    if(!UpdateZ(tk.bid)) return;
-   TrackTick(g_trk_live, g_z_reg, g_z_sma, tk.bid, g_last_tick_msc);   // สถิติ tick ของแท่ง (ตามเวลาของ tick)
-   T5Touch(g_t5_cur_dir, g_t5_cur_z, g_z_reg, g_z_sma);               // T5: แตะ > T5 ในแท่ง
-   S2Tick(g_s2, tk.bid, g_last_tick_msc);                              // S2: ไส้แท่งปิดล่าสุด
+   TrackTick(g_trk_live, g_z_reg, g_z_sma, g_last_tick_msc);   // สถิติความเร็วบนแท่ง (แสดงผล)
+   VelAdd(g_vel[0], g_last_tick_msc, g_z_reg);                  // ตัวอย่าง Z รายวินาที → ความเร็ว / ความเร่ง
+   VelAdd(g_vel[1], g_last_tick_msc, g_z_sma);
 
    // งานเทรดก่อน (ส่งคำสั่งให้เร็วที่สุด) → แสดงผลทีหลัง
    datetime now = ServerNow();
    int      ts  = GetTimeState(now);
    if(ts == TS_CLOSING) CloseAllPositions();
    else {
-      if(ts != TS_CLOSED) ManageOrders(now, ts, g_last_tick_msc);   // ตัดจบ / เกราะ / ยกเลิกออเดอร์รอที่หมดอายุ
-      LiveSignalStep(g_last_tick_msc, ts, tk.bid, tk.ask, true);
-      LiveT5Step(now, ts, tk.bid, tk.ask);
-      LiveS2Step(now, ts, tk.bid, tk.ask, g_last_tick_msc);
+      if(ts != TS_CLOSED) ManageOrders(now, ts, g_last_tick_msc);   // โล่ไล่จี้ / ยกเลิก Stop อีกฝั่ง / ออเดอร์รอที่หมดอายุ
+      LiveSignalStep(g_last_tick_msc, ts, tk.bid, tk.ask);            // เฝ้า → ความเร็ว Z ถึง 0 → วางชุด
    }
    UpdateLiveZLabel(tk.bid);
 }
@@ -4000,17 +3265,12 @@ void OnTimer() {
    long     now_msc = NowMsc();
    int      ts      = GetTimeState(now);
 
-   // 1. งานเทรดทุก 200 ms (แม้ไม่มี Tick เข้า): บังคับปิดก่อนตลาดปิดสัปดาห์ / ตัดจบ / เกราะ / หมดอายุ / ยิงเมื่อครบเวลาเฝ้า
+   // 1. งานเทรดทุก 200 ms (แม้ไม่มี Tick เข้า): บังคับปิดก่อนตลาดปิดสัปดาห์ / โล่ / ยกเลิก Stop หมดอายุ (การวางชุดตรวจเฉพาะตอนมี tick)
    if(ts == TS_CLOSING)     CloseAllPositions();
    else if(ts != TS_CLOSED) ManageOrders(now, ts, now_msc);
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
-   bool   zok = (bid > 0.0 && ask > 0.0 && UpdateZ(bid));
-   if(zok && ts != TS_CLOSING) {
-      LiveSignalStep(now_msc, ts, bid, ask, false);
-      LiveT5Step(now, ts, bid, ask);
-      LiveS2Step(now, ts, bid, ask, now_msc);
-   }
+   if(bid > 0.0 && ask > 0.0) UpdateZ(bid);
 
    // 2. แสดงผลทุก 1 วินาที — ช่วงร้อน (กำลังเฝ้าสัญญาณ) ข้ามงานหนัก (Replay, จัดป้าย, กล่องรายละเอียด, ข่าว)
    if(!g_draw || GetTickCount() - g_heavy_ms < 1000) return;
@@ -4030,7 +3290,7 @@ void OnTimer() {
    ChartRedraw(0);   // ให้วัตถุแสดงผลแม้ช่วงที่ไม่มี Tick เข้า
 }
 
-// คลิกปุ่ม T2-T5 → เปิด/ปิดระดับ | ชี้เมาส์ → กล่องรายละเอียดแท่ง | เลื่อน/ซูม/ย่อขยายกราฟ → จัดตำแหน่งป้ายใหม่ทันที
+// คลิกปุ่ม T2-T4 / REG / SMA / 1/แท่ง → เปิด/ปิด | ชี้เมาส์ → กล่องรายละเอียดแท่ง | เลื่อน/ซูม/ย่อขยายกราฟ → จัดตำแหน่งป้ายใหม่ทันที
 void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam) {
    if(id == CHARTEVENT_OBJECT_CLICK && StringFind(sparam, BTN_PREFIX) == 0) {
       ToggleTier((int)StringToInteger(StringSubstr(sparam, StringLen(BTN_PREFIX))));
@@ -4057,9 +3317,5 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
    if(trans.type != TRADE_TRANSACTION_DEAL_ADD || trans.deal == 0) return;
    if(!HistoryDealSelect(trans.deal)) return;
    AddEntryMarkFromDeal(trans.deal);
-   if(!HistoryDealSelect(trans.deal)) return;
-   // ดีลเปิด S2 → นับว่าเปิดแล้วในแท่งนี้ (กันเปิดซ้ำแม้ผลส่งคำสั่งมาช้า)
-   if(IsOurDeal(trans.deal, DEAL_ENTRY_IN) && SysOfComment(HistoryDealGetString(trans.deal, DEAL_COMMENT)) == 3 &&
-      (datetime)HistoryDealGetInteger(trans.deal, DEAL_TIME) >= g_s2.bar) g_s2.done = true;
 }
 //+------------------------------------------------------------------+
