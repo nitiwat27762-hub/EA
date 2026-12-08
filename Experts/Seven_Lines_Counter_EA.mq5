@@ -39,7 +39,7 @@
 // 🧪 Tick Replay: เล่นซ้ำ tick จริงด้วยกติกาเดียวกับ EA → มาร์ก + สรุป + CSV ไม้ / ชุด (MQL5/Files)
 //
 #property copyright   "Commander's Quant System"
-#property version     "15.00"
+#property version     "15.01"
 #property description "Z_reg / Z_SMA เข้าโซน + ความเร็ว Z ถึง 0 → Stop สวน + ตาม สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
@@ -82,7 +82,7 @@ input double          InpTrailStep_Pts     = 500.0;      // ขยับโล�
 input double          InpTrailMaxLock_Pts  = 3000.0;     // ล็อกกำไรได้สูงสุดกี่จุด (0 = ไม่จำกัด)
 
 input group "=== 4. ตัวกรองทั่วไป ==="
-input double          InpMaxSpread_Pts     = 800.0;      // สเปรดสูงสุดที่ยอมให้เข้าไม้ (จุด)
+input double          InpMaxSpread_Pts     = 400.0;      // สเปรดสูงสุดที่ยอมให้เข้าไม้ (จุด)
 input int             InpNoTradeAfterOpen_Min = 60;      // ห้ามเข้าไม้หลังตลาดเปิดสัปดาห์ (นาที)
 input int             InpNoTradeBeforeClose_Min = 60;    // ห้ามเข้าไม้ก่อนตลาดปิดสัปดาห์ (นาที)
 input int             InpCloseBeforeClose_Min = 30;      // ปิดทุกไม้ก่อนตลาดปิดสัปดาห์ (นาที)
@@ -2733,7 +2733,7 @@ void UpdateDashboard(int ts, datetime now) {
    }
    string news_str = NextNewsText(now);
 
-   string msg = StringFormat("=== 📊 7-Lines Counter EA v15.00 (%s REG | %s SMA | %s T2 ลอย>%.2f Z>%.1f | %s T3 >%.1f | %s T4 >%.1f | ความเร็วฟิต %d วิ | Stop ±%.0f อายุ %d นาที | SL ราคา Stop อีกฝั่ง | โล่ %.0f→ห่าง %.0f ทุก %.0f สูงสุด +%.0f | TP %.0f%s) ===\n",
+   string msg = StringFormat("=== 📊 7-Lines Counter EA v15.01 (%s REG | %s SMA | %s T2 ลอย>%.2f Z>%.1f | %s T3 >%.1f | %s T4 >%.1f | ความเร็วฟิต %d วิ | Stop ±%.0f อายุ %d นาที | SL ราคา Stop อีกฝั่ง | โล่ %.0f→ห่าง %.0f ทุก %.0f สูงสุด +%.0f | TP %.0f%s) ===\n",
                              (g_en[5] ? "✅" : "⛔"), (g_en[6] ? "✅" : "⛔"), (g_en[2] ? "✅" : "⛔"), InpFloatMin, InpT2_Z, (g_en[3] ? "✅" : "⛔"), InpT3_Z,
                              (g_en[4] ? "✅" : "⛔"), InpT4_Z, InpVelWin_Sec, InpStopDist_Pts, InpStopExpire_Min,
                              InpTrailStart_Pts, InpTrailDist_Pts, InpTrailStep_Pts, InpTrailMaxLock_Pts, InpTP_Pts, (g_en[7] ? " | 1 ชุด/แท่ง" : ""));
