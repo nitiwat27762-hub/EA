@@ -35,11 +35,13 @@
 //  • ทุก 200 ms (Timer): จัดการไม้ + ลบ Stop หมดอายุ + ปิดก่อนตลาดปิดสัปดาห์ (แม้ไม่มี tick)
 //  • ทุก 1 วินาที: งานแสดงผล (Dashboard / ป้าย / Tick Replay ≤ 150 ms) — ช่วงร้อน (กำลังเฝ้า) ข้ามงานหนัก
 //  • ป้ายความเร็วบนแท่ง (เร็ว): วินาทีที่ Z ตัวที่สูงกว่าใช้จากตัดขึ้นผ่าน 1.5 ถึง 2.5 / 3.0 / 3.5 (แสดงผลอย่างเดียว)
+//  • ระยะ Z ใน 1 วินาที (v15.03, แสดงผลอย่างเดียว): หลัง Z_reg / Z_SMA เข้าโซน T2 → ทุก tick วัด Z ตอนนี้ − Z ต่ำสุด (ฝั่ง SELL)
+//    ใน 1 วินาทีล่าสุด (นับเฉพาะหลังเข้าโซน) → เก็บค่าสูงสุดของแท่ง + จุดที่เกิด (มาร์ก ● = Z_reg / ◆ = Z_SMA บนแท่งเทียน)
 //
 // 🧪 Tick Replay: เล่นซ้ำ tick จริงด้วยกติกาเดียวกับ EA → มาร์ก + สรุป + CSV ไม้ / ชุด (MQL5/Files)
 //
 #property copyright   "Commander's Quant System"
-#property version     "15.02"
+#property version     "15.03"
 #property description "Z_reg / Z_SMA เข้าโซน + ความเร็ว Z ถึง 0 → Stop สวน + ตาม สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
@@ -100,6 +102,7 @@ input bool            InpShowBarZ          = true;       // แสดงป้�
 input int             InpBarZBars          = 2000;       // จำนวนแท่งย้อนหลัง (TF ของ Z) ที่แสดงป้าย (สูงสุด 20,000)
 input int             InpBarZFontSize      = 8;          // ขนาดตัวอักษรป้าย Z บนแท่ง
 input bool            InpShowZSpeed        = true;       // ป้าย Z บนแท่ง: แถวที่ 2 = เร็ว
+input bool            InpShowZ1s           = true;       // ระยะ Z ใน 1 วินาทีหลังเข้าโซน T2: ค่าสูงสุดของแท่ง (ป้ายแถว 2) + มาร์กจุดที่เกิด
 input double          InpSpeedFromZ        = 1.50;       // ความเร็ว: เริ่มจับเมื่อ Z ตัวใดตัวหนึ่งตัดขึ้นผ่านค่านี้ (ครั้งล่าสุดในแท่ง)
 input bool            InpShowBarPanel      = true;       // กล่องรายละเอียดแท่ง (ชี้เมาส์ที่แท่ง → ค่าทั้งหมด, มุมซ้ายล่าง)
 input int             InpPanelFontSize     = 9;          // ขนาดตัวอักษรกล่องรายละเอียดแท่ง
@@ -194,6 +197,9 @@ struct ZSpeed {
 struct SideStat {
    ZSpeed sp;           // ความเร็ว (Z ตัวใดก็ได้ = ตัวที่สูงกว่า)
    double peak_z;       // Z สูงสุดในแท่ง (ตัวที่สูงกว่า)
+   double d1[2];        // ระยะ Z สูงสุดใน 1 วินาทีหลังเข้าโซน T2: [0] = Z_reg / [1] = Z_SMA (ทิศของการกระชาก)
+   long   d1_msc[2];    // เวลา tick ที่ทำค่าสูงสุด (ปลายช่วง 1 วินาที)
+   double d1_px[2];     // ราคา Bid ณ tick นั้น (ตำแหน่งมาร์กบนแท่งเทียน)
 };
 
 // สถิติของแท่งหนึ่ง (เก็บไว้แสดงป้ายบนแท่ง / กล่องรายละเอียด): sd[0] = SELL, sd[1] = BUY
@@ -204,8 +210,14 @@ struct BarSpeed {
 };
 
 // ตัวติดตามต่อ tick (EA จริง 1 ตัว / Tick Replay 1 ตัว)
+#define D1_RING 512
 struct SpeedTracker {
    BarSpeed  cur;             // แท่งที่กำลังเดิน
+   long      d1_in[4];        // เวลาที่เข้าโซน T2 (0 = อยู่นอกโซน): index = ฝั่ง × 2 + ชนิด Z
+   long      rq_msc[D1_RING]; // tick ใน 1 วินาทีล่าสุด (วงแหวน): เวลา / Z_reg / Z_SMA
+   double    rq_zr[D1_RING];
+   double    rq_zs[D1_RING];
+   int       rq_head, rq_cnt;
 };
 
 // ค่า Z ของแท่ง (จาก OHLC) สำหรับป้ายบนแท่ง
@@ -1187,6 +1199,7 @@ void SpeedReset(ZSpeed &sp) {
 void SideStatReset(SideStat &st) {
    SpeedReset(st.sp);
    st.peak_z = -99.0;
+   for(int z = 0; z < 2; z++) { st.d1[z] = 0.0; st.d1_msc[z] = 0; st.d1_px[z] = 0.0; }
 }
 
 void BarSpeedReset(BarSpeed &b, datetime bar) {
@@ -1197,6 +1210,39 @@ void BarSpeedReset(BarSpeed &b, datetime bar) {
 
 void TrackerReset(SpeedTracker &k) {
    BarSpeedReset(k.cur, 0);
+   D1Reset(k);
+}
+
+void D1Reset(SpeedTracker &k) {
+   for(int q = 0; q < 4; q++) k.d1_in[q] = 0;
+   k.rq_head = 0; k.rq_cnt = 0;
+}
+
+// ระยะ Z ใน 1 วินาที: เก็บ tick ล่าสุด → แต่ละฝั่ง / ชนิด Z ที่อยู่ในโซน T2: Z ตอนนี้ − Z ต่ำสุด (ทิศกระชาก) ตั้งแต่ max(เวลาเข้าโซน, 1 วิก่อน)
+void D1Tick(SpeedTracker &k, double zr, double zs, double bid, long msc) {
+   if(k.rq_cnt >= D1_RING) { k.rq_head = (k.rq_head + 1) % D1_RING; k.rq_cnt--; }
+   int w = (k.rq_head + k.rq_cnt) % D1_RING;
+   k.rq_msc[w] = msc; k.rq_zr[w] = zr; k.rq_zs[w] = zs; k.rq_cnt++;
+   while(k.rq_cnt > 1 && k.rq_msc[k.rq_head] < msc - 1000) { k.rq_head = (k.rq_head + 1) % D1_RING; k.rq_cnt--; }
+   for(int s = 0; s < 2; s++) {
+      double g = (s == 0) ? 1.0 : -1.0;
+      for(int zt = 0; zt < 2; zt++) {
+         int    q = s * 2 + zt;
+         double a = g * ((zt == 0) ? zr : zs);
+         if(a <= InpT2_Z) { k.d1_in[q] = 0; continue; }
+         if(k.d1_in[q] == 0) k.d1_in[q] = msc;
+         long   from = MathMax(k.d1_in[q], msc - 1000);
+         double mn   = a;
+         for(int j = 0; j < k.rq_cnt; j++) {
+            int p = (k.rq_head + j) % D1_RING;
+            if(k.rq_msc[p] < from) continue;
+            double v = g * ((zt == 0) ? k.rq_zr[p] : k.rq_zs[p]);
+            if(v < mn) mn = v;
+         }
+         double d = a - mn;
+         if(d > k.cur.sd[s].d1[zt]) { k.cur.sd[s].d1[zt] = d; k.cur.sd[s].d1_msc[zt] = msc; k.cur.sd[s].d1_px[zt] = bid; }
+      }
+   }
 }
 
 // a = Z ในทิศของการกระชากของฝั่งนี้, fresh = เห็น tick ตั้งแต่เปิดแท่ง (ไม่ใช่เริ่มกลางแท่ง)
@@ -1231,17 +1277,19 @@ void SideTick(SideStat &st, double g, double zr, double zs, long msc, long open_
 }
 
 // อัปเดตตัวติดตามด้วย tick หนึ่ง (zr / zs = Z สด) — ขึ้นแท่งใหม่ → เก็บแท่งเดิมลงประวัติ
-void TrackTick(SpeedTracker &k, double zr, double zs, long msc) {
+void TrackTick(SpeedTracker &k, double zr, double zs, double bid, long msc) {
    datetime bar = BarStartOf((datetime)(msc / 1000));
    if(bar != k.cur.bar) {
       bool fresh = (k.cur.bar != 0);   // เห็นแท่งก่อนหน้าแล้ว = tick แรกของแท่งนี้คือต้นแท่ง
       if(k.cur.bar != 0) SpeedStore(k.cur);
       BarSpeedReset(k.cur, bar);
       k.cur.fresh = fresh;
+      D1Reset(k);   // Z ของแท่งใหม่คิดจากชุดแท่งใหม่ → เริ่มนับระยะ 1 วินาทีใหม่
    }
    long open_msc = (long)bar * 1000;
    SideTick(k.cur.sd[0],  1.0, zr, zs, msc, open_msc, k.cur.fresh);
    SideTick(k.cur.sd[1], -1.0, zr, zs, msc, open_msc, k.cur.fresh);
+   D1Tick(k, zr, zs, bid, msc);
 }
 
 int SpeedFind(datetime bar) {
@@ -1385,10 +1433,37 @@ void EnsureBarText(string name, datetime t, double price, bool up, color clr, bo
    if((color)ObjectGetInteger(0, name, OBJPROP_COLOR) != clr) ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
 }
 
-// แถวที่ 2 ของป้าย: "เร็ว 12วิ"
+// แถวที่ 2 ของป้าย: "เร็ว 12วิ · 1วิ R0.42 S0.38"
 string BarInfoText(int side, bool has, const SideStat &st) {
-   if(!has || st.sp.sec[0] < 0) return "";
-   return "เร็ว " + SpeedCell(st.sp, 0);
+   if(!has) return "";
+   string s = (InpShowZSpeed && st.sp.sec[0] >= 0) ? "เร็ว " + SpeedCell(st.sp, 0) : "";
+   if(InpShowZ1s && (st.d1[0] > 0.0 || st.d1[1] > 0.0))
+      s += (s == "" ? "" : " · ") + StringFormat("1วิ R%.2f S%.2f", st.d1[0], st.d1[1]);
+   return s;
+}
+
+// มาร์กจุดที่ทำระยะ Z ใน 1 วินาทีสูงสุดของแท่ง (● Z_reg / ◆ Z_SMA) — ไม่มีค่า = ลบ
+void SetD1Marks(datetime bar, int side, bool has, const SideStat &st) {
+   string ts = IntegerToString((long)bar);
+   for(int zt = 0; zt < 2; zt++) {
+      string nm = OBJ_PREFIX + "D1_" + (side == 0 ? "S" : "B") + (zt == 0 ? "R_" : "M_") + ts;
+      if(!InpShowZ1s || !has || st.d1[zt] <= 0.0 || st.d1_msc[zt] <= 0) { DeleteLabel(nm); continue; }
+      datetime t = (datetime)(st.d1_msc[zt] / 1000);
+      if(ObjectFind(0, nm) < 0) {
+         ObjectCreate(0, nm, OBJ_ARROW, 0, t, st.d1_px[zt]);
+         ObjectSetInteger(0, nm, OBJPROP_ARROWCODE, (zt == 0) ? 159 : 117);   // ● / ◆
+         ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_CENTER);
+         ObjectSetInteger(0, nm, OBJPROP_WIDTH, 1);
+         ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+         ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+         RememberBarZLabel(nm, bar);
+      }
+      ObjectMove(0, nm, 0, t, st.d1_px[zt]);
+      ObjectSetInteger(0, nm, OBJPROP_COLOR, (side == 0) ? InpClrBarZSell : InpClrBarZBuy);
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP, StringFormat("ระยะ %s ใน 1 วินาทีสูงสุดของแท่ง (หลังเข้าโซน T2, ฝั่ง %s): %.3f | %s @ %s",
+                                                           (zt == 0 ? "Z_reg" : "Z_SMA"), (side == 0 ? "SELL / Z ขึ้น" : "BUY / Z ลง"), st.d1[zt],
+                                                           TimeToString(t, TIME_DATE|TIME_SECONDS), DoubleToString(st.d1_px[zt], _Digits)));
+   }
 }
 
 // วาด/ลบป้าย Z ของแท่ง — แถว 1 (ติดแท่ง): Z_reg / Z_SMA / Z_float, แถว 2: เร็ว
@@ -1396,7 +1471,7 @@ void SetBarZLabels(const BarView &v) {
    double off = PtsToPrice(InpBarZOffset_Pts);
    string ts  = IntegerToString((long)v.t);
    BarSpeed bs;
-   bool   has = InpShowZSpeed && SpeedOf(v.t, bs);
+   bool   has = (InpShowZSpeed || InpShowZ1s) && SpeedOf(v.t, bs);
 
    for(int side = 0; side < 2; side++) {
       string name = OBJ_PREFIX + (side == 0 ? "ZL_S_" : "ZL_B_") + ts;
@@ -1405,7 +1480,7 @@ void SetBarZLabels(const BarView &v) {
       if(side == 0) { hit_r = v.zr[0] > InpT2_Z;  hit_s = v.zs[0] > InpT2_Z; }
       else          { hit_r = v.zr[1] < -InpT2_Z; hit_s = v.zs[1] < -InpT2_Z; }
       bool show = v.ok[side] && (hit_r || hit_s);
-      if(!show) { DeleteLabel(name); DeleteLabel(info); continue; }
+      if(!show) { DeleteLabel(name); DeleteLabel(info); SetD1Marks(v.t, side, false, bs.sd[side]); continue; }
 
       int    dir        = (side == 0) ? -1 : 1;
       double zf_side    = ZFloat(dir, v.fz);
@@ -1425,10 +1500,15 @@ void SetBarZLabels(const BarView &v) {
       else    SideStatReset(st);
       if(has)
          tip += StringFormat("\nเร็ว (Z ตัวใดก็ได้ จาก %.1f) → %s", InpSpeedFromZ, SpeedLong(st.sp));
+      if(has && (st.d1[0] > 0.0 || st.d1[1] > 0.0))
+         tip += StringFormat("\nระยะ Z ใน 1 วิ (หลังเข้าโซน T2) สูงสุด: Z_reg %.3f @%s | Z_SMA %.3f @%s",
+                             st.d1[0], (st.d1_msc[0] > 0 ? TimeToString((datetime)(st.d1_msc[0] / 1000), TIME_SECONDS) : "-"),
+                             st.d1[1], (st.d1_msc[1] > 0 ? TimeToString((datetime)(st.d1_msc[1] / 1000), TIME_SECONDS) : "-"));
+      SetD1Marks(v.t, side, has, st);
       tip += "\nชี้เมาส์ที่แท่งเพื่อดูรายละเอียดทั้งหมด (มุมซ้ายล่าง)";
       ObjectSetString(0, name, OBJPROP_TOOLTIP, tip);
 
-      string itx = InpShowZSpeed ? BarInfoText(side, has, st) : "";
+      string itx = BarInfoText(side, has, st);
       if(itx == "") { DeleteLabel(info); continue; }
       EnsureBarText(info, v.t, price, side == 0, InpClrBarZInfo, false);
       SetLabelText(info, itx);
@@ -2082,7 +2162,7 @@ void ReplayTick(const MqlTick &tk) {
    bool   zok = ZAtPrice(g_rp_zc, bid, zr, zs, fit, sig, fl, mn, ssd);
    if(zok) {   // C) Z สด → สถิติความเร็วบนแท่ง + ตัวอย่างความเร็ว / ความเร่ง
       g_rp_zr = zr; g_rp_zs = zs;
-      TrackTick(g_trk_rp, zr, zs, msc);
+      TrackTick(g_trk_rp, zr, zs, bid, msc);
       VelAdd(g_rp_vel[0], msc, zr);
       VelAdd(g_rp_vel[1], msc, zs);
    }
@@ -2374,7 +2454,7 @@ void ReplayWriteCSV(int done) {
    int h = FileOpen(fn, FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(h == INVALID_HANDLE) { PrintFormat("⚠️ เขียนไฟล์ %s ไม่สำเร็จ (error %d)", fn, GetLastError()); return; }
    FileWriteString(h, "set_id,system,order_kind,signal_time,signal_side,order_price,time_in,side,tier,bar_seq,lot,price_in,sl_init,sl_init_pts,tp_price," +
-                      "z_signal,z_ext,v_signal,a_signal,v_peak,z_float,spd_any_t2_sec,spd_any_t3_sec,spd_any_t4_sec,spd_any_from_open,spd_any_rate_t2," +
+                      "z_signal,z_ext,v_signal,a_signal,v_peak,z_float,z1s_reg,z1s_sma,spd_any_t2_sec,spd_any_t3_sec,spd_any_t4_sec,spd_any_from_open,spd_any_rate_t2," +
                       "zreg_bar_open,zreg_bar_high,zreg_bar_low,zsma_bar_open,zsma_bar_high,zsma_bar_low," +
                       "time_out,exit,hold_sec,pnl_pts,usd,profit_min_pts,profit_max_pts,profit_avg_pts,profit_max_sec,trail_on_sec,trail_lock_pts\r\n");
    for(int i = 0; i < ArraySize(g_rt); i++) {
@@ -2386,7 +2466,8 @@ void ReplayWriteCSV(int done) {
                          TimeToString((datetime)(g_rt[i].msc_in / 1000), TIME_DATE|TIME_SECONDS), (g_rt[i].dir == -1 ? "SELL" : "BUY"),
                          g_rt[i].stage, g_rt[i].bar_seq, g_rt[i].lot, DoubleToString(g_rt[i].p_in, _Digits), DoubleToString(g_rt[i].sl0, _Digits),
                          PriceToPts(MathAbs(g_rt[i].sl0 - g_rt[i].p_in)), (g_rt[i].tp > 0.0 ? DoubleToString(g_rt[i].tp, _Digits) : ""));
-      ln += StringFormat("%.3f,%.3f,%.4f,%.4f,%.4f,%.3f,", g_rt[i].z_sig, g_rt[i].ext, g_rt[i].v_sig, g_rt[i].a_sig, g_rt[i].v_peak, g_rt[i].z_float);
+      ln += StringFormat("%.3f,%.3f,%.4f,%.4f,%.4f,%.3f,%s,%s,", g_rt[i].z_sig, g_rt[i].ext, g_rt[i].v_sig, g_rt[i].a_sig, g_rt[i].v_peak, g_rt[i].z_float,
+                         CsvNum(g_rt[i].ss_ok, g_rt[i].ss.d1[0], 3), CsvNum(g_rt[i].ss_ok, g_rt[i].ss.d1[1], 3));
       ln += CsvSpeedAny(g_rt[i].ss_ok, g_rt[i].ss.sp);
       ln += StringFormat("%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,", g_rt[i].zb[0], g_rt[i].zb[1], g_rt[i].zb[2], g_rt[i].zb[3], g_rt[i].zb[4], g_rt[i].zb[5]);
       ln += StringFormat("%s,%s,%d,%.0f,%.2f,%.0f,%.0f,%.0f,%d,%s,%s\r\n",
@@ -2739,7 +2820,7 @@ void UpdateDashboard(int ts, datetime now) {
    }
    string news_str = NextNewsText(now);
 
-   string msg = StringFormat("=== 📊 7-Lines Counter EA v15.02 (%s REG | %s SMA | %s T2 ลอย>%.2f Z>%.1f | %s T3 >%.1f | %s T4 >%.1f | ความเร็วฟิต %d วิ พุ่ง≥%.3f ตัดลง≤−%.3f | Stop ±%.0f อายุ %d นาที | SL ราคา Stop อีกฝั่ง | โล่ %.0f→ห่าง %.0f ทุก %.0f สูงสุด +%.0f | TP %.0f%s) ===\n",
+   string msg = StringFormat("=== 📊 7-Lines Counter EA v15.03 (%s REG | %s SMA | %s T2 ลอย>%.2f Z>%.1f | %s T3 >%.1f | %s T4 >%.1f | ความเร็วฟิต %d วิ พุ่ง≥%.3f ตัดลง≤−%.3f | Stop ±%.0f อายุ %d นาที | SL ราคา Stop อีกฝั่ง | โล่ %.0f→ห่าง %.0f ทุก %.0f สูงสุด +%.0f | TP %.0f%s) ===\n",
                              (g_en[5] ? "✅" : "⛔"), (g_en[6] ? "✅" : "⛔"), (g_en[2] ? "✅" : "⛔"), InpFloatMin, InpT2_Z, (g_en[3] ? "✅" : "⛔"), InpT3_Z,
                              (g_en[4] ? "✅" : "⛔"), InpT4_Z, InpVelWin_Sec, InpVelPeakMin, InpVelEps, InpStopDist_Pts, InpStopExpire_Min,
                              InpTrailStart_Pts, InpTrailDist_Pts, InpTrailStep_Pts, InpTrailMaxLock_Pts, InpTP_Pts, (g_en[7] ? " | 1 ชุด/แท่ง" : ""));
@@ -3070,9 +3151,12 @@ bool BuildPanel(datetime bar, string &L[], color &C[]) {
       double rate = SpeedRate(st.sp, 0);
       PanelAdd(L, C, StringFormat("เร็ว (Z ตัวใดก็ได้ จาก %.1f)    %s%s%s", InpSpeedFromZ, SpeedLong(st.sp),
                                   (rate >= 0.0 ? StringFormat("    อัตรา %.3f Z/วิ", rate) : ""), (bs.fresh ? "" : "    (เริ่มนับกลางแท่ง)")), InpClrPanelText);
+      PanelAdd(L, C, StringFormat("ระยะ Z ใน 1 วิ (หลังเข้าโซน T2) สูงสุด    Z_reg %.3f %s    Z_SMA %.3f %s", st.d1[0],
+                                  (st.d1_msc[0] > 0 ? "@" + TimeToString((datetime)(st.d1_msc[0] / 1000), TIME_SECONDS) : ""), st.d1[1],
+                                  (st.d1_msc[1] > 0 ? "@" + TimeToString((datetime)(st.d1_msc[1] / 1000), TIME_SECONDS) : "")), InpClrPanelText);
    }
    else PanelAdd(L, C, "เร็ว:  ไม่มีข้อมูล tick (เก่ากว่าช่วง Tick Replay)", InpClrBarZOther);
-   PanelAdd(L, C, StringFormat("ป้ายแถว 2:  เร็ว = วิ จาก Z %.1f ถึง %.1f · * = นับจากเปิดแท่ง", InpSpeedFromZ, InpT2_Z), InpClrBarZOther);
+   PanelAdd(L, C, StringFormat("ป้ายแถว 2:  เร็ว = วิ จาก Z %.1f ถึง %.1f · * = นับจากเปิดแท่ง · 1วิ = ระยะ Z สูงสุดใน 1 วิ (● R / ◆ S บนแท่ง)", InpSpeedFromZ, InpT2_Z), InpClrBarZOther);
    return true;
 }
 
@@ -3251,7 +3335,7 @@ void OnTick() {
    g_last_tick_msc = (long)tk.time_msc;
    g_tick_local    = GetTickCount();   // นาฬิกาเสริม: เวลา tick + เวลาที่ผ่านไปในเครื่อง
    if(!UpdateZ(tk.bid)) return;
-   TrackTick(g_trk_live, g_z_reg, g_z_sma, g_last_tick_msc);   // สถิติความเร็วบนแท่ง (แสดงผล)
+   TrackTick(g_trk_live, g_z_reg, g_z_sma, tk.bid, g_last_tick_msc);   // สถิติความเร็ว + ระยะ Z ใน 1 วิบนแท่ง (แสดงผล)
    VelAdd(g_vel[0], g_last_tick_msc, g_z_reg);                  // ตัวอย่าง Z รายวินาที → ความเร็ว / ความเร่ง
    VelAdd(g_vel[1], g_last_tick_msc, g_z_sma);
 
