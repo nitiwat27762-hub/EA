@@ -1,9 +1,9 @@
 ﻿//+------------------------------------------------------------------+
 //|                                       Seven_Lines_Counter_EA.mq5 |
-//|      Z Rung-Ladder Stop EA for XAUUSD (v18.62)                   |
+//|      Z Rung-Ladder Stop EA for XAUUSD (v18.63)                   |
 //+------------------------------------------------------------------+
 //
-// 🎯 นิยามระบบ (v18.62 — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500, SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า) ประวัติทุกเวอร์ชันอยู่ใน README.md
+// 🎯 นิยามระบบ (v18.63 — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500, SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า) ประวัติทุกเวอร์ชันอยู่ใน README.md
 // 📏 หน่วย "จุด" ทุก input = จุดของราคาทศนิยม 3 ตำแหน่ง (0.001) → 1,000 จุด = 1.000 $ (โบรก 2 ตำแหน่ง แปลงให้อัตโนมัติ)
 //  ล่ายอดเขา / ก้นเหวเมื่อ Z สุดขั้ว: ทุกขั้น Z วาง Stop สวนกลับ → ยอดยังไปต่อ = ชน SL ที่ขั้นถัดไป (นับไม้เสีย)
 //  แล้วขั้นถัดไปวาง Stop ใหม่ วนจนกว่าจะเจอยอดจริง (Stop ถูกเกี่ยวแล้วราคาไม่กลับไปถึงขั้นถัดไป)
@@ -45,16 +45,17 @@
 //  • ปิดทุกไม้ + ลบออเดอร์ 30 นาทีก่อนตลาดปิดสัปดาห์ (เหมือนเดิม)
 //  • ป้ายไม้จำลองบนกราฟ: ข้อความเฉพาะไม้สุดท้ายของแท่ง M15 นั้น + สรุป (แท่งนี้ N ไม้ รวม $x) | ลูกศร / เส้นของทุกไม้ยังอยู่ (ชี้ดูรายละเอียด)
 //
-// 🟦 แถบช่วงเวลา H1 (v18.60, แสดงผลอย่างเดียว): ชั่วโมงที่ Z_reg / Z_SMA ของแท่ง H1 (20 แท่ง, ที่ High / Low) ถึง ±2.5
-//  • สีตามระบบที่ถึง: REG = ฟ้าอ่อน / SMA = เหลืองอ่อน / ทั้งสอง = เขียวอ่อน (ปรับได้) | ป้ายบนแถบ ▲ / ▼ + R / S / RS + Z สูงสุด
-//  • ชั่วโมงติดกัน ทิศ + ระบบเดียวกัน = แถบเดียว | ย้อนหลัง 30 วัน | ชั่วโมงปัจจุบันอัปเดตสด
+// 🟦 แถบช่วงเวลา H1 (v18.60, แสดงผลอย่างเดียว): ช่วงที่ราคาทำให้ Z_reg / Z_SMA ของ H1 (20 แท่ง H1) ถึง ±2.5
+//  • v18.63: บีบเหลือเฉพาะแท่ง M15 ที่ High (Z+) / Low (Z−) ถึงเกณฑ์ (ราคาเกณฑ์ของชั่วโมงคงที่ทั้งชั่วโมง) เช่น แตะ 20:32 → แถบ 20:30–20:45
+//  • สีตามระบบที่ถึง (โทนมืดสำหรับพื้นดำ): REG = น้ำเงินเข้ม / SMA = เหลืองเข้ม / ทั้งสอง = เขียวเข้ม (ปรับได้) | ป้าย ▲ / ▼ + R / S / RS + Z สูงสุด
+//  • แท่ง M15 ติดกัน ทิศ + ระบบเดียวกัน = แถบเดียว (ข้ามชั่วโมงได้) | ย้อนหลัง 30 วัน | แท่งปัจจุบันอัปเดตสด
 //
 // 🧪 Tick Replay: จำลองระบบเดียวกันจาก tick จริงย้อนหลัง → สถิติชุดล่า / ไม้ต่อชุด / เสียติดกันสูงสุด + CSV
 //
 // ⏱️ ความถี่: ทุก tick = Z สด / ยอด / ตัดจบตามเวลา / ซิงก์ Stop | ทุก 200 ms (Timer) = เหมือนกัน + ปิดสัปดาห์ | ทุก 1 วินาที = แสดงผล + Tick Replay
 //
 #property copyright   "Commander's Quant System"
-#property version     "18.62"
+#property version     "18.63"
 #property description "2 ระบบ (Z_reg / Z_SMA) Stop ขั้นบันได Z: ทุก 0.1 Z (เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไป + 100 (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ตัดจบทุกไม้เมื่อถือครบ 60 นาที / 1 นาทีก่อนตลาดพัก สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
@@ -112,7 +113,7 @@ input double          InpBarZOffset_Pts    = 300.0;      // ระยะห่�
 input bool            InpShowReplay        = true;       // Tick Replay: จำลองไม้ย้อนหลังจาก tick จริง
 input int             InpReplayDays        = 10;         // Tick Replay: ย้อนหลังกี่วัน (1-60)
 input bool            InpReplayCSV         = true;       // Tick Replay: บันทึกไม้ลง CSV (MQL5/Files)
-input bool            InpShowH1Band        = true;       // แถบช่วงเวลา H1: ชั่วโมงที่ Z_reg / Z_SMA ของ H1 ถึง ±เกณฑ์ (แสดงผลอย่างเดียว)
+input bool            InpShowH1Band        = true;       // แถบช่วงเวลา H1: แท่ง M15 ที่ราคาทำให้ Z_reg / Z_SMA ของ H1 ถึง ±เกณฑ์ (แสดงผลอย่างเดียว)
 input double          InpH1BandZ           = 2.5;        // แถบ H1: เกณฑ์ |Z| (ดูที่ High = Z+ / Low = Z−)
 input int             InpH1BandDays        = 30;         // แถบ H1: ย้อนหลังกี่วัน (1-120)
 
@@ -129,9 +130,9 @@ input color           InpClrSmaSell        = clrOrange;         // ระบบ 
 input color           InpClrSmaBuy         = clrAqua;           // ระบบ SMA: BUY
 input color           InpClrSimWin         = clrLimeGreen;      // มาร์กจำลอง: เส้นเข้า→ออก ไม้กำไร
 input color           InpClrSimLoss        = clrTomato;         // มาร์กจำลอง: เส้นเข้า→ออก ไม้ขาดทุน
-input color           InpClrH1Reg          = C'190,225,255';    // แถบ H1: ถึงเกณฑ์เฉพาะ Z_reg (ฟ้าอ่อน)
-input color           InpClrH1Sma          = C'255,245,180';    // แถบ H1: ถึงเกณฑ์เฉพาะ Z_SMA (เหลืองอ่อน)
-input color           InpClrH1Both         = C'200,240,200';    // แถบ H1: ถึงเกณฑ์ทั้ง Z_reg และ Z_SMA (เขียวอ่อน)
+input color           InpClrH1Reg          = C'18,42,78';       // แถบ H1: ถึงเกณฑ์เฉพาะ Z_reg (น้ำเงินเข้ม สำหรับพื้นดำ)
+input color           InpClrH1Sma          = C'70,60,10';       // แถบ H1: ถึงเกณฑ์เฉพาะ Z_SMA (เหลืองเข้ม)
+input color           InpClrH1Both         = C'18,62,28';       // แถบ H1: ถึงเกณฑ์ทั้ง Z_reg และ Z_SMA (เขียวเข้ม)
 input color           InpClrH1Text         = clrGray;           // แถบ H1: สีป้ายข้อความบนแถบ
 
 //====================================================================
@@ -1803,7 +1804,7 @@ void ReplayStep() {
 
 
 //====================================================================
-// 🟦 แถบช่วงเวลา H1: ชั่วโมงที่ Z_reg / Z_SMA ของแท่ง H1 ถึง ±InpH1BandZ (แสดงผลอย่างเดียว ไม่กระทบการเทรด)
+// 🟦 แถบช่วงเวลา H1: แท่ง M15 ที่ราคาทำให้ Z_reg / Z_SMA ของแท่ง H1 ถึง ±InpH1BandZ (แสดงผลอย่างเดียว ไม่กระทบการเทรด)
 //====================================================================
 string g_h1b_sig = "";   // ลายเซ็นของแถบชุดล่าสุด (เปลี่ยน = วาดใหม่)
 string g_h1b_now = "";   // สถานะชั่วโมงปัจจุบัน (Dashboard)
@@ -1812,64 +1813,71 @@ int    g_h1b_n   = 0;    // จำนวนแถบ
 color  H1BandColor(int mask) { return (mask == 3) ? InpClrH1Both : (mask == 1) ? InpClrH1Reg : InpClrH1Sma; }
 string H1MaskTxt(int mask)   { return (mask == 3) ? "RS" : (mask == 1) ? "R" : "S"; }
 
-// ทุก 1 วินาที: Z ของแท่ง H1 (ย้อน InpZ_Period แท่ง) ที่ High / Low → ชั่วโมงที่ถึงเกณฑ์ → รวมชั่วโมงติดกัน (ทิศ + ระบบเดียวกัน) เป็นแถบ
+// ทุก 1 วินาที: แต่ละแท่ง M15 → Z ของแท่ง H1 ที่ครอบอยู่ (ย้อน InpZ_Period แท่ง H1) ที่ High / Low ของแท่ง M15 → แท่งที่ถึงเกณฑ์ → รวมแท่งติดกัน (ทิศ + ระบบเดียวกัน) เป็นแถบ
 void UpdateH1Bands() {
    string pre = OBJ_PREFIX + "H1B_";
    if(!g_draw || !InpShowH1Band) {
       if(g_h1b_sig != "") { ObjectsDeleteAll(0, pre); g_h1b_sig = ""; g_h1b_n = 0; g_h1b_now = ""; }
       return;
    }
-   int      n   = InpZ_Period;
-   MqlRates r[];
-   int      got = CopyRates(_Symbol, PERIOD_H1, 0, InpH1BandDays * 24 + n + 5, r);
-   if(got < n + 1) return;   // ประวัติ H1 ยังไม่พร้อม → ลองใหม่รอบหน้า
-   double   c[];
-   int      dir[], mask[];
-   double   zrx[], zsx[];
-   ArrayResize(c, got); ArrayResize(dir, got); ArrayResize(mask, got); ArrayResize(zrx, got); ArrayResize(zsx, got);
+   int             n   = InpZ_Period;
+   ENUM_TIMEFRAMES stf = (PeriodSeconds(InpZ_Timeframe) <= 3600) ? InpZ_Timeframe : PERIOD_M15;   // แท่งย่อย (M15) ต้องไม่ใหญ่กว่า H1
+   long            sec = PeriodSeconds(stf);
+   MqlRates        r[], m[];
+   int got = CopyRates(_Symbol, PERIOD_H1, 0, InpH1BandDays * 24 + n + 5, r);
+   int gm  = CopyRates(_Symbol, stf, 0, (int)(InpH1BandDays * DAY_SEC / sec) + 8, m);
+   if(got < n + 1 || gm < 1) return;   // ประวัติยังไม่พร้อม → ลองใหม่รอบหน้า
+   double c[];
+   ArrayResize(c, got);
    for(int i = 0; i < got; i++) c[i] = r[i].close;
-   datetime from = r[got - 1].time - (datetime)((long)InpH1BandDays * DAY_SEC);
+   int      dir[], mask[], hj[];
+   double   zrx[], zsx[];
+   ArrayResize(dir, gm); ArrayResize(mask, gm); ArrayResize(hj, gm); ArrayResize(zrx, gm); ArrayResize(zsx, gm);
+   datetime from = m[gm - 1].time - (datetime)((long)InpH1BandDays * DAY_SEC);
    double   pmin = DBL_MAX, pmax = 0.0;
-   for(int j = 0; j < got; j++) {
-      dir[j] = 0; mask[j] = 0; zrx[j] = 0.0; zsx[j] = 0.0;
-      if(j < n - 1 || r[j].time < from) continue;
-      if(r[j].low  < pmin) pmin = r[j].low;
-      if(r[j].high > pmax) pmax = r[j].high;
+   int      j    = 0;
+   for(int k = 0; k < gm; k++) {
+      dir[k] = 0; mask[k] = 0; hj[k] = -1; zrx[k] = 0.0; zsx[k] = 0.0;
+      while(j + 1 < got && r[j + 1].time <= m[k].time) j++;   // แท่ง H1 ที่ครอบแท่ง M15 นี้
+      if(m[k].time < from || r[j].time > m[k].time || m[k].time >= r[j].time + 3600 || j < n - 1) continue;
+      hj[k] = j;
+      if(m[k].low  < pmin) pmin = m[k].low;
+      if(m[k].high > pmax) pmax = m[k].high;
       double rh, sh, rl, sl;
-      if(!ZForBarPrice(c, j, r[j].high, rh, sh) || !ZForBarPrice(c, j, r[j].low, rl, sl)) continue;
+      if(!ZForBarPrice(c, j, m[k].high, rh, sh) || !ZForBarPrice(c, j, m[k].low, rl, sl)) continue;
       int mu = (rh >= InpH1BandZ ? 1 : 0) | (sh >= InpH1BandZ ? 2 : 0);
       int md = (rl <= -InpH1BandZ ? 1 : 0) | (sl <= -InpH1BandZ ? 2 : 0);
       if(mu == 0 && md == 0) continue;
-      bool up = (mu != 0) && (md == 0 || MathMax(rh, sh) >= -MathMin(rl, sl));   // ถึงทั้งสองทิศในชั่วโมงเดียว → ทิศที่ Z ไกลกว่า
-      dir[j]  = up ? 1 : -1;
-      mask[j] = up ? mu : md;
-      zrx[j]  = up ? rh : rl;
-      zsx[j]  = up ? sh : sl;
+      bool up = (mu != 0) && (md == 0 || MathMax(rh, sh) >= -MathMin(rl, sl));   // ถึงทั้งสองทิศในแท่งเดียว → ทิศที่ Z ไกลกว่า
+      dir[k]  = up ? 1 : -1;
+      mask[k] = up ? mu : md;
+      zrx[k]  = up ? rh : rl;
+      zsx[k]  = up ? sh : sl;
    }
-   int last = got - 1;
+   int last = gm - 1;
    g_h1b_now = (dir[last] == 0) ? "ไม่ถึงเกณฑ์"
              : StringFormat("%s %s (R %+.2f / S %+.2f)", (dir[last] > 0 ? "▲" : "▼"), H1MaskTxt(mask[last]), zrx[last], zsx[last]);
-   // รวมชั่วโมงติดกัน (เวลาต่อกัน 1 ชม. + ทิศ + ระบบเดียวกัน)
+   // รวมแท่ง M15 ติดกัน (เวลาต่อกัน + ทิศ + ระบบเดียวกัน, ข้ามชั่วโมงได้)
    int      bs[], be[];
    double   bzr[], bzs[], bpx[];
    string   sig = "";
    int      nb  = 0;
-   int      j   = 0;
-   while(j < got) {
-      if(dir[j] == 0) { j++; continue; }
-      int    e  = j, d = dir[j];
-      double zr = zrx[j], zs = zsx[j], px = (d > 0) ? r[j].high : r[j].low;
-      while(e + 1 < got && dir[e + 1] == d && mask[e + 1] == mask[j] && r[e + 1].time == r[e].time + 3600) {
+   int      k   = 0;
+   while(k < gm) {
+      if(dir[k] == 0) { k++; continue; }
+      int    e  = k, d = dir[k];
+      double zr = zrx[k], zs = zsx[k], px = (d > 0) ? m[k].high : m[k].low;
+      while(e + 1 < gm && dir[e + 1] == d && mask[e + 1] == mask[k] && (long)m[e + 1].time == (long)m[e].time + sec) {
          e++;
          if(d * zrx[e] > d * zr) zr = zrx[e];
          if(d * zsx[e] > d * zs) zs = zsx[e];
-         if(d > 0 ? (r[e].high > px) : (r[e].low < px)) px = (d > 0) ? r[e].high : r[e].low;
+         if(d > 0 ? (m[e].high > px) : (m[e].low < px)) px = (d > 0) ? m[e].high : m[e].low;
       }
       ArrayResize(bs, nb + 1); ArrayResize(be, nb + 1); ArrayResize(bzr, nb + 1); ArrayResize(bzs, nb + 1); ArrayResize(bpx, nb + 1);
-      bs[nb] = j; be[nb] = e; bzr[nb] = zr; bzs[nb] = zs; bpx[nb] = px;
-      sig += StringFormat("%I64d-%I64d-%d-%d-%.2f-%.2f-%s;", (long)r[j].time, (long)r[e].time, d, mask[j], zr, zs, DoubleToString(px, _Digits));
+      bs[nb] = k; be[nb] = e; bzr[nb] = zr; bzs[nb] = zs; bpx[nb] = px;
+      sig += StringFormat("%I64d-%I64d-%d-%d-%.2f-%.2f-%s;", (long)m[k].time, (long)m[e].time, d, mask[k], zr, zs, DoubleToString(px, _Digits));
       nb++;
-      j = e + 1;
+      k = e + 1;
    }
    if(sig == g_h1b_sig) return;
    g_h1b_sig = sig;
@@ -1878,13 +1886,29 @@ void UpdateH1Bands() {
    double off = PtsToPrice(InpBarZOffset_Pts) * 2.0;
    string keep = "|";
    for(int b = 0; b < nb; b++) {
-      int      j0 = bs[b], j1 = be[b], d = dir[j0], m = mask[j0];
-      datetime t0 = r[j0].time, t1 = r[j1].time + 3600;
+      int      k0 = bs[b], k1 = be[b], d = dir[k0], mk = mask[k0];
+      datetime t0 = m[k0].time, t1 = (datetime)((long)m[k1].time + sec);
       string   id = IntegerToString((long)t0) + "_" + IntegerToString(d);
       string   nr = pre + "R" + id, nt = pre + "T" + id;
-      string   tip = StringFormat("H1 %s%.1f (%s) | %s | %s – %s (%d ชม.) | Z_reg สุด %+.2f / Z_SMA สุด %+.2f", (d > 0 ? "Z ≥ +" : "Z ≤ −"), InpH1BandZ,
-                                  (d > 0 ? "ยอดเขา" : "ก้นเหว"), (m == 3 ? "REG + SMA" : (m == 1 ? "REG" : "SMA")),
-                                  TimeToString(t0, TIME_DATE|TIME_MINUTES), TimeToString(t1, TIME_MINUTES), j1 - j0 + 1, bzr[b], bzs[b]);
+      string   lv = "";   // ราคาเกณฑ์ของแต่ละชั่วโมงในแถบ (คงที่ทั้งชั่วโมง)
+      int      hp = -1, hc = 0;
+      for(int q = k0; q <= k1 && hc < 4; q++) {
+         int jh = hj[q];
+         if(jh == hp || jh < n) continue;
+         hp = jh; hc++;
+         double cc[];
+         ArrayResize(cc, n);
+         for(int i = 0; i < n; i++) cc[i] = c[jh - n + i];
+         ZCache zc;
+         double pr = 0.0, ps = 0.0;
+         if(!BuildZCache(cc, zc)) continue;
+         bool okr = LevelPrice(zc, 0, (d > 0 ? 0 : 1), InpH1BandZ, pr), oks = LevelPrice(zc, 1, (d > 0 ? 0 : 1), InpH1BandZ, ps);
+         lv += StringFormat("\nเกณฑ์ชั่วโมง %s: REG %s %s / SMA %s %s", TimeToString(r[jh].time, TIME_MINUTES), (d > 0 ? "≥" : "≤"), (okr ? DoubleToString(pr, _Digits) : "-"),
+                            (d > 0 ? "≥" : "≤"), (oks ? DoubleToString(ps, _Digits) : "-"));
+      }
+      string   tip = StringFormat("H1 %s%.1f (%s) | %s | %s – %s (%d แท่ง %s) | Z_reg สุด %+.2f / Z_SMA สุด %+.2f", (d > 0 ? "Z ≥ +" : "Z ≤ −"), InpH1BandZ,
+                                  (d > 0 ? "ยอดเขา" : "ก้นเหว"), (mk == 3 ? "REG + SMA" : (mk == 1 ? "REG" : "SMA")),
+                                  TimeToString(t0, TIME_DATE|TIME_MINUTES), TimeToString(t1, TIME_MINUTES), k1 - k0 + 1, StringSubstr(EnumToString(stf), 7), bzr[b], bzs[b]) + lv;
       if(ObjectFind(0, nr) < 0) {
          ObjectCreate(0, nr, OBJ_RECTANGLE, 0, t0, plo, t1, phi);
          ObjectSetInteger(0, nr, OBJPROP_BACK, true);
@@ -1894,7 +1918,7 @@ void UpdateH1Bands() {
       }
       ObjectMove(0, nr, 0, t0, plo);
       ObjectMove(0, nr, 1, t1, phi);
-      ObjectSetInteger(0, nr, OBJPROP_COLOR, H1BandColor(m));
+      ObjectSetInteger(0, nr, OBJPROP_COLOR, H1BandColor(mk));
       ObjectSetString(0, nr, OBJPROP_TOOLTIP, tip);
       double py = (d > 0) ? bpx[b] + off : bpx[b] - off;
       if(ObjectFind(0, nt) < 0) {
@@ -1907,7 +1931,7 @@ void UpdateH1Bands() {
       ObjectMove(0, nt, 0, t0, py);
       ObjectSetInteger(0, nt, OBJPROP_ANCHOR, (d > 0) ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
       ObjectSetInteger(0, nt, OBJPROP_COLOR, InpClrH1Text);
-      ObjectSetString(0, nt, OBJPROP_TEXT, StringFormat("H1 %s%s R%+.1f S%+.1f", (d > 0 ? "▲" : "▼"), H1MaskTxt(m), bzr[b], bzs[b]));
+      ObjectSetString(0, nt, OBJPROP_TEXT, StringFormat("H1 %s%s R%+.1f S%+.1f", (d > 0 ? "▲" : "▼"), H1MaskTxt(mk), bzr[b], bzs[b]));
       ObjectSetString(0, nt, OBJPROP_TOOLTIP, tip);
       keep += nr + "|" + nt + "|";
    }
@@ -2133,7 +2157,7 @@ void UpdateDashboard(int ts, datetime now) {
    for(int h = 0; h < 4; h++) msg += HuntLine(h) + "\n";
    msg += StringFormat("ไม้ที่ถือ : REG SELL %d / BUY %d | SMA SELL %d / BUY %d | สเปรด %.0f / %.0f จุด%s\n", pc[0], pc[1], pc[2], pc[3], PriceToPts(ask - bid), InpMaxSpread_Pts,
                        (g_spread_blk ? " ⛔ สเปรดกว้าง: ลบ Stop ชั่วคราว (ยอดยังจดต่อ)" : ""));
-   if(InpShowH1Band) msg += StringFormat("แถบ H1 (|Z| ≥ %.1f, %d วัน) : %d แถบ | ชั่วโมงนี้ %s\n", InpH1BandZ, InpH1BandDays, g_h1b_n, (g_h1b_now == "" ? "รอข้อมูล H1" : g_h1b_now));
+   if(InpShowH1Band) msg += StringFormat("แถบ H1 (|Z| ≥ %.1f, %d วัน, บีบเป็นแท่ง M15) : %d แถบ | แท่งนี้ %s\n", InpH1BandZ, InpH1BandDays, g_h1b_n, (g_h1b_now == "" ? "รอข้อมูล H1" : g_h1b_now));
    msg += "เวลาตลาด : " + TimeStateText(ts, now);
    datetime be = BreakCloseAt(now);
    if(be > now) msg += StringFormat(" | ตลาดพักถัดไป %s (อีก %s) → ตัดจบไม้ + ไม่มี Stop ตั้งแต่ %d วิก่อนพัก", TimeToString(be, TIME_DATE|TIME_MINUTES),
