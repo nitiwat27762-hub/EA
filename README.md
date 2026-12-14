@@ -39,3 +39,12 @@ Z_reg = (Bid − ŷ) / √( sd_res² + (c·σ_long)² + f·σ_long² )
 - `InpRegDirMode` = false → old behavior (2.5 in every case) | the SMA system is unchanged
 - Tick Replay shows REG results split by direction + CSV gets `regime`, `trend_t` columns
 - Object prefix / CSV / order comment changed to `CNZ` | Magic changed to 880200 (REG) / 880201 (SMA), so it does not clash with the old EA (880100 / 880101)
+
+## CNZ_ZStats (Script): Z statistics + price outcome afterward
+
+`MQL5/Scripts/CNZ_ZStats.mq5`: drag onto an XAUUSD chart (any TF) and it runs once
+- Event = Z_reg / Z_SMA first touches each level in `InpLevels` (2.0, 2.5, 3.0, 3.5, 4.0) within each M15 bar; touch time found from M1 bars, same equation as EA Counter New Z
+- Entry price = the price where Z equals that level exactly | expected direction = reversal (Z+ → SELL / Z− → BUY)
+- Look ahead `InpHorizonMin` (60) minutes: `result` + / −, `pnl_pts`, `mfe_pts` (max profit + minute), `mae_pts`, `touch_center`
+- Output: `MQL5\Files\CNZ_ZStats_<symbol>.csv` (every event) and `CNZ_ZStats_Summary_<symbol>.csv` (system × level × FLAT/COUNTER/WITH)
+- Bid prices from M1, excluding spread
