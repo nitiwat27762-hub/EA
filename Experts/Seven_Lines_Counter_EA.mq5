@@ -1,9 +1,9 @@
 ﻿//+------------------------------------------------------------------+
 //|                                       Seven_Lines_Counter_EA.mq5 |
-//|      Z Rung-Ladder Stop EA for XAUUSD (v18.63)                   |
+//|      Z Rung-Ladder Stop EA for XAUUSD (v18.64)                   |
 //+------------------------------------------------------------------+
 //
-// 🎯 นิยามระบบ (v18.63 — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500, SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า) ประวัติทุกเวอร์ชันอยู่ใน README.md
+// 🎯 นิยามระบบ (v18.64 — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500, SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า) ประวัติทุกเวอร์ชันอยู่ใน README.md
 // 📏 หน่วย "จุด" ทุก input = จุดของราคาทศนิยม 3 ตำแหน่ง (0.001) → 1,000 จุด = 1.000 $ (โบรก 2 ตำแหน่ง แปลงให้อัตโนมัติ)
 //  ล่ายอดเขา / ก้นเหวเมื่อ Z สุดขั้ว: ทุกขั้น Z วาง Stop สวนกลับ → ยอดยังไปต่อ = ชน SL ที่ขั้นถัดไป (นับไม้เสีย)
 //  แล้วขั้นถัดไปวาง Stop ใหม่ วนจนกว่าจะเจอยอดจริง (Stop ถูกเกี่ยวแล้วราคาไม่กลับไปถึงขั้นถัดไป)
@@ -12,6 +12,10 @@
 //  • Z_reg = (ราคา − เส้นถดถอยเชิงเส้น) / max(StdDev รอบเส้นถดถอย, 0.5 × StdDev ของส่วนต่างราคาต่อแท่ง)
 //  • Z_SMA = (ราคา − SMA20) / StdDev20
 //  • F (Z_float) = (ราคาเปิดแท่ง − SMA ตอนเปิดแท่ง) ÷ SD20 — แสดงผลอย่างเดียว
+//  • บริบท SD (v18.64, แสดงผลอย่างเดียวบน Dashboard) — R² / VR จาก 19 แท่งปิดก่อนหน้า (ไม่รวมแท่งปัจจุบัน), S สด:
+//      R² = 1 − (SD รอบเส้นถดถอย / SD รอบค่าเฉลี่ย)²          → สัดส่วน SD ที่มาจากเทรนด์ (> 0.7 เทรนด์ / < 0.3 แกว่ง)
+//      VR = SD รอบค่าเฉลี่ย ÷ (√((N²−1)/6N) × SD(Δ)), N = 19  → เส้นทางเทียบก้าว (> 1.5 เทรนด์ / ≈ 1 สุ่ม / < 0.7 เหวี่ยงในกรอบ)
+//      S  = |Bid − ราคาปิดแท่งก่อน| ÷ SD(Δ)                    → แท่งนี้ขยับกี่เท่าของก้าวปกติ (≥ 3 กระชากแรง)
 //
 // 🔀 2 ระบบเทรดทำงานพร้อมกันแบบอิสระ (v18.20) — กติกาเหมือนกันทุกอย่าง ต่างกันแค่ Z ที่ใช้
 //  • ระบบ REG: เริ่ม / ขั้นบันได / จบชุด ดู Z_reg อย่างเดียว | Magic = InpMagic | คอมเมนต์ "R-"
@@ -55,7 +59,7 @@
 // ⏱️ ความถี่: ทุก tick = Z สด / ยอด / ตัดจบตามเวลา / ซิงก์ Stop | ทุก 200 ms (Timer) = เหมือนกัน + ปิดสัปดาห์ | ทุก 1 วินาที = แสดงผล + Tick Replay
 //
 #property copyright   "Commander's Quant System"
-#property version     "18.63"
+#property version     "18.64"
 #property description "2 ระบบ (Z_reg / Z_SMA) Stop ขั้นบันได Z: ทุก 0.1 Z (เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไป + 100 (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ตัดจบทุกไม้เมื่อถือครบ 60 นาที / 1 นาทีก่อนตลาดพัก สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
@@ -112,7 +116,7 @@ input int             InpBarZFontSize      = 8;          // ขนาดตั�
 input double          InpBarZOffset_Pts    = 300.0;      // ระยะห่างป้ายจากไส้เทียน (จุด)
 input bool            InpShowReplay        = true;       // Tick Replay: จำลองไม้ย้อนหลังจาก tick จริง
 input int             InpReplayDays        = 10;         // Tick Replay: ย้อนหลังกี่วัน (1-60)
-input bool            InpReplayCSV         = true;       // Tick Replay: บันทึกไม้ลง CSV (MQL5/Files)
+input bool            InpReplayCSV         = false;      // Tick Replay: บันทึกไม้ลง CSV (MQL5/Files) — ค่าเริ่มต้นปิด (v18.64)
 input bool            InpShowH1Band        = true;       // แถบช่วงเวลา H1: แท่ง M15 ที่ราคาทำให้ Z_reg / Z_SMA ของ H1 ถึง ±เกณฑ์ (แสดงผลอย่างเดียว)
 input double          InpH1BandZ           = 2.5;        // แถบ H1: เกณฑ์ |Z| (ดูที่ High = Z+ / Low = Z−)
 input int             InpH1BandDays        = 30;         // แถบ H1: ย้อนหลังกี่วัน (1-120)
@@ -216,6 +220,10 @@ double    g_sigma        = 0.0;   // ตัวหาร Regression ที่ใ�
 double    g_sma_mean     = 0.0;   // ราคา SMA20 (รวมแท่งปัจจุบัน)
 double    g_sma_sd       = 0.0;
 bool      g_sigma_floor  = false;
+bool      g_ctx_ok       = false;   // บริบท SD (v18.64, แสดงผลอย่างเดียว): R² / VR จาก 19 แท่งปิด, SD(Δ) สำหรับ S
+double    g_ctx_r2       = 0.0;
+double    g_ctx_vr       = 0.0;
+double    g_ctx_sdd      = 0.0;
 double    g_bar0_hi      = 0.0;
 double    g_bar0_lo      = 0.0;
 double    g_bar0_open    = 0.0;
@@ -424,6 +432,30 @@ bool BuildZCache(const double &c[], ZCache &zc) {
    }
    zc.last_close = c[n - 1];
    zc.ok = true;
+   return true;
+}
+
+// บริบท SD จาก 19 แท่งปิดก่อนหน้าในแคช (x = 0..n-2): R² ของเส้นถดถอย, VR (เส้นทาง ÷ ก้าว), SD(Δ) สำหรับ S — แสดงผลอย่างเดียว
+bool ZContext(const ZCache &zc, double &r2, double &vr, double &sd_d) {
+   r2 = 0.0; vr = 0.0; sd_d = 0.0;
+   if(!zc.ok) return false;
+   double N   = InpZ_Period - 1.0;   // จำนวนแท่งปิด
+   double M   = N - 1.0;             // จำนวนส่วนต่าง
+   if(M < 2.0) return false;
+   double sx  = N * (N - 1.0) / 2.0;
+   double sxx = (N - 1.0) * N * (2.0 * N - 1.0) / 6.0;
+   double sst = zc.sYY - zc.sY * zc.sY / N;   // ผลรวมกำลังสองรอบค่าเฉลี่ย
+   if(sst <= 0.0) return false;
+   double b   = (N * zc.sXY - sx * zc.sY) / (N * sxx - sx * sx);
+   double a   = (zc.sY - b * sx) / N;
+   double ssr = zc.sYY - a * zc.sY - b * zc.sXY;
+   if(ssr < 0.0) ssr = 0.0;
+   r2 = 1.0 - ssr / sst;
+   double md  = zc.sD / M;
+   double vd  = zc.sDD / M - md * md;
+   if(vd <= 0.0) return false;
+   sd_d = MathSqrt(vd);
+   vr   = MathSqrt(sst / N) / (MathSqrt((N * N - 1.0) / (6.0 * N)) * sd_d);
    return true;
 }
 
@@ -826,6 +858,7 @@ bool RefreshClosedBars() {
    double c[];
    if(CopyClose(_Symbol, InpZ_Timeframe, 1, n, c) != n) { g_z_ready = false; return false; }
    BuildZCache(c, g_zc);
+   g_ctx_ok    = ZContext(g_zc, g_ctx_r2, g_ctx_vr, g_ctx_sdd);
    g_ref       = g_zc.ref;
    g_bar0_hi   = iHigh(_Symbol, InpZ_Timeframe, 0);
    g_bar0_lo   = iLow (_Symbol, InpZ_Timeframe, 0);
@@ -2136,7 +2169,7 @@ void UpdateDashboard(int ts, datetime now) {
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    int pc[];
    CountPositions(pc);
-   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.50 — 2 ระบบ: REG (Z_reg, Magic %I64d) %s / SMA (Z_SMA, Magic %I64d) %s — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
+   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.64 — 2 ระบบ: REG (Z_reg, Magic %I64d) %s / SMA (Z_SMA, Magic %I64d) %s — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
                              SysMagic(0), (InpUseReg ? "เปิด" : "ปิด"), SysMagic(1), (InpUseSma ? "เปิด" : "ปิด"),
                              InpHuntStartZ, InpRungStep_Z, InpRungMinGap_Pts,
                              InpMinBarRange_Pts, InpNoStopBarEnd_Sec,
@@ -2148,6 +2181,15 @@ void UpdateDashboard(int ts, datetime now) {
                                    EnumToString(InpZ_Timeframe), InpZ_Period, g_z_reg, DoubleToString(g_center, _Digits), PriceToPts(g_sigma),
                                    (g_sigma_floor ? " พื้น" : ""), g_z_sma, DoubleToString(g_sma_mean, _Digits), PriceToPts(g_sma_sd), g_bar0_fz)
                     : "Z : รอข้อมูลแท่งเทียน...\n";
+   if(g_z_valid && g_ctx_ok) {
+      double s_now = MathAbs(bid - g_zc.last_close) / g_ctx_sdd;
+      msg += StringFormat("บริบท SD (19 แท่งปิด) : R² %.2f %s | VR %.2f %s | S %.1f %s (แท่งนี้ %.0f จุด / ก้าวปกติ %.0f จุด)\n",
+                          g_ctx_r2, (g_ctx_r2 > 0.7 ? "เทรนด์" : (g_ctx_r2 < 0.3 ? "แกว่ง" : "ผสม")),
+                          g_ctx_vr, (g_ctx_vr > 1.5 ? "เทรนด์" : (g_ctx_vr < 0.7 ? "เหวี่ยงในกรอบ" : "สุ่ม")),
+                          s_now, (s_now >= 3.0 ? "กระชากแรง" : (s_now <= 1.5 ? "ไต่ช้า" : "ปกติ")),
+                          PriceToPts(MathAbs(bid - g_zc.last_close)), PriceToPts(g_ctx_sdd));
+   }
+   else if(g_z_valid) msg += "บริบท SD : คำนวณไม่ได้ (ราคานิ่ง)\n";
    if(InpMinBarRange_Pts > 0.0) {
       bool bok = BarRangeOK(g_bar0_hi, g_bar0_lo);
       msg += StringFormat("แท่ง %s นี้ : กว้าง %.0f / %.0f จุด %s\n", StringSubstr(EnumToString(InpZ_Timeframe), 7),
