@@ -38,4 +38,4 @@ Z_reg = (Bid − ŷ) / √( sd_res² + (c·σ_long)² + f·σ_long² )
 - Direction and threshold are locked when the hunt starts; rungs = threshold + k × 0.1; the hunt ends at `InpHuntEndZ` as before
 - `InpRegDirMode` = false → old behavior (2.5 in every case) | the SMA system is unchanged
 - Tick Replay shows REG results split by direction + CSV gets `regime`, `trend_t` columns
-- Object prefix / CSV / order comment changed to `CNZ` | Magic stays 880100: do not run this alongside the old EA on the same account
+- Object prefix / CSV / order comment changed to `CNZ` | Magic changed to 880200 (REG) / 880201 (SMA), so it does not clash with the old EA (880100 / 880101)
