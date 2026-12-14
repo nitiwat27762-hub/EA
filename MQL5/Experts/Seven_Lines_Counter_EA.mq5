@@ -1,16 +1,22 @@
 ﻿//+------------------------------------------------------------------+
 //|                                       Seven_Lines_Counter_EA.mq5 |
-//|      Z Rung-Ladder Stop EA for XAUUSD (v18.63)                   |
+//|      Z Rung-Ladder Stop EA for XAUUSD (v18.70)                   |
 //+------------------------------------------------------------------+
 //
-// 🎯 นิยามระบบ (v18.63 — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500, SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า) ประวัติทุกเวอร์ชันอยู่ใน README.md
+// 🎯 นิยามระบบ (v18.70 — สมการ Z_reg ใหม่: เส้นถดถอยจากแท่งปิด + ตัวหารมี σ ระยะยาว | v18.63 — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500, SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า) ประวัติทุกเวอร์ชันอยู่ใน README.md
 // 📏 หน่วย "จุด" ทุก input = จุดของราคาทศนิยม 3 ตำแหน่ง (0.001) → 1,000 จุด = 1.000 $ (โบรก 2 ตำแหน่ง แปลงให้อัตโนมัติ)
 //  ล่ายอดเขา / ก้นเหวเมื่อ Z สุดขั้ว: ทุกขั้น Z วาง Stop สวนกลับ → ยอดยังไปต่อ = ชน SL ที่ขั้นถัดไป (นับไม้เสีย)
 //  แล้วขั้นถัดไปวาง Stop ใหม่ วนจนกว่าจะเจอยอดจริง (Stop ถูกเกี่ยวแล้วราคาไม่กลับไปถึงขั้นถัดไป)
 //
-// 📐 Z-Score (TF ของ Z, 20 แท่ง, รวมแท่งปัจจุบันที่ราคา Bid)
-//  • Z_reg = (ราคา − เส้นถดถอยเชิงเส้น) / max(StdDev รอบเส้นถดถอย, 0.5 × StdDev ของส่วนต่างราคาต่อแท่ง)
-//  • Z_SMA = (ราคา − SMA20) / StdDev20
+// 📐 Z-Score (TF ของ Z, หาร N ทุกตัว)
+//  • Z_reg (v18.70) = (Bid − ŷ) / √( sd_res² + (c·σ_long)² + f·σ_long² )
+//    - เส้นถดถอยจาก 19 แท่งปิด (x = 0..18) ไม่รวม Bid → ŷ = เส้นที่ต่อออกไปถึง "ตอนนี้" ที่ x = 18 + f
+//    - f = สัดส่วนเวลาที่ผ่านไปของแท่งปัจจุบัน (0..1) | sd_res = SD รอบเส้นถดถอย (19 แท่ง)
+//    - σ_long = SD ของการเปลี่ยนแปลงราคาต่อแท่ง ย้อนหลัง InpZ_VolBars แท่งปิด (ขนาด "แท่งปกติ") | c = InpZ_VolMult
+//    - อ่านว่า "ราคาหลุดเส้นเทรนด์ไปกี่แท่งปกติ": แท่งเกาะเส้นแน่นไม่ทำให้ตัวหารหดจน Z พุ่ง + ไม่มีเพดาน ≈4.04 แบบเดิม
+//    - Z_reg เป็นเส้นตรงตามราคา (ตัวหารไม่ขึ้นกับราคา) แต่เปลี่ยนตามเวลาในแท่ง (f) — ราคาเดิม Z ลดลงเมื่อแท่งเดินไป
+//    - แท่งย้อนหลัง (ป้าย Z บนแท่ง) คิดที่ f = 1 (ไม่รู้เวลาที่ทำ High / Low) | ปิดการชดเชยเวลา (InpZ_BarTimeAdj = false) = f = 1 เสมอ
+//  • Z_SMA = (ราคา − SMA20) / StdDev20 (19 แท่งปิด + Bid, เหมือนเดิม)
 //  • F (Z_float) = (ราคาเปิดแท่ง − SMA ตอนเปิดแท่ง) ÷ SD20 — แสดงผลอย่างเดียว
 //
 // 🔀 2 ระบบเทรดทำงานพร้อมกันแบบอิสระ (v18.20) — กติกาเหมือนกันทุกอย่าง ต่างกันแค่ Z ที่ใช้
@@ -46,7 +52,7 @@
 //  • ป้ายไม้จำลองบนกราฟ: ข้อความเฉพาะไม้สุดท้ายของแท่ง M15 นั้น + สรุป (แท่งนี้ N ไม้ รวม $x) | ลูกศร / เส้นของทุกไม้ยังอยู่ (ชี้ดูรายละเอียด)
 //
 // 🟦 แถบช่วงเวลา H1 (v18.60, แสดงผลอย่างเดียว): ช่วงที่ราคาทำให้ Z_reg / Z_SMA ของ H1 (20 แท่ง H1) ถึง ±2.5
-//  • v18.63: บีบเหลือเฉพาะแท่ง M15 ที่ High (Z+) / Low (Z−) ถึงเกณฑ์ (ราคาเกณฑ์ของชั่วโมงคงที่ทั้งชั่วโมง) เช่น แตะ 20:32 → แถบ 20:30–20:45
+//  • v18.63: บีบเหลือเฉพาะแท่ง M15 ที่ High (Z+) / Low (Z−) ถึงเกณฑ์ (v18.70: Z_reg คิด f ที่ปลายแท่ง M15 นั้นในชั่วโมง) เช่น แตะ 20:32 → แถบ 20:30–20:45
 //  • สีตามระบบที่ถึง (โทนมืดสำหรับพื้นดำ): REG = น้ำเงินเข้ม / SMA = เหลืองเข้ม / ทั้งสอง = เขียวเข้ม (ปรับได้) | ป้าย ▲ / ▼ + R / S / RS + Z สูงสุด
 //  • แท่ง M15 ติดกัน ทิศ + ระบบเดียวกัน = แถบเดียว (ข้ามชั่วโมงได้) | ย้อนหลัง 30 วัน | แท่งปัจจุบันอัปเดตสด
 //
@@ -55,7 +61,7 @@
 // ⏱️ ความถี่: ทุก tick = Z สด / ยอด / ตัดจบตามเวลา / ซิงก์ Stop | ทุก 200 ms (Timer) = เหมือนกัน + ปิดสัปดาห์ | ทุก 1 วินาที = แสดงผล + Tick Replay
 //
 #property copyright   "Commander's Quant System"
-#property version     "18.63"
+#property version     "18.70"
 #property description "2 ระบบ (Z_reg / Z_SMA) Stop ขั้นบันได Z: ทุก 0.1 Z (เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไป + 100 (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ตัดจบทุกไม้เมื่อถือครบ 60 นาที / 1 นาทีก่อนตลาดพัก สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
@@ -66,7 +72,9 @@
 input group "=== 1. Z-Score ==="
 input ENUM_TIMEFRAMES InpZ_Timeframe       = PERIOD_M15; // Timeframe ที่ใช้คำนวณ Z
 input int             InpZ_Period          = 20;         // จำนวนแท่งของ SMA / StdDev
-input double          InpSigmaFloorMult    = 0.50;       // ตัวหาร Z_reg ต้องไม่น้อยกว่า ค่านี้ × StdDev ของการเปลี่ยนแปลงราคาต่อแท่ง
+input int             InpZ_VolBars         = 200;        // Z_reg: σ_long = SD ของการเปลี่ยนแปลงราคาต่อแท่ง ย้อนหลังกี่แท่งปิด (≥ InpZ_Period)
+input double          InpZ_VolMult         = 1.0;        // Z_reg: c = น้ำหนักของ σ_long ในตัวหาร √(sd_res² + (c·σ_long)² + f·σ_long²)
+input bool            InpZ_BarTimeAdj      = true;       // Z_reg: ชดเชยเวลาที่ผ่านไปในแท่งปัจจุบัน (f) | false = ถือว่าแท่งจบแล้วเสมอ (f = 1)
 
 input group "=== 2. Stop ขั้นบันได Z (ล่ายอดเขา / ก้นเหว) — 2 ระบบ ==="
 input bool            InpUseReg            = true;       // ระบบ REG: Stop ขั้นบันไดตาม Z_reg (Magic = InpMagic)
@@ -170,8 +178,11 @@ struct BarView {
 };
 struct ZCache {
    bool   ok;
-   double ref, sY, sXY, sYY, sD, sDD, last_close;
-   double prev_zr, prev_zs;   // Z ตอนปิดแท่งล่าสุด
+   double ref;          // ราคาอ้างอิง (ราคาปิดแท่งล่าสุด) — y ทุกตัวเก็บเป็นส่วนต่างจากราคานี้
+   double sY, sYY;      // ผลรวมของแท่งปิด n-1 แท่ง (สำหรับ SMA / SD ที่รวมราคาปัจจุบัน)
+   double ra, rb;       // เส้นถดถอยของแท่งปิด n-1 แท่ง: y = ra + rb·x (x = 0..n-2)
+   double sd_res;       // SD รอบเส้นถดถอย (หาร n-1)
+   double sig;          // σ_long: SD ของการเปลี่ยนแปลงราคาต่อแท่ง ย้อนหลัง InpZ_VolBars แท่งปิด
 };
 
 // สถานะชุดล่าของฝั่งหนึ่ง (0 = ฝั่งบน SELL / 1 = ฝั่งล่าง BUY) — ใช้ร่วมกันทั้ง EA จริงและ Tick Replay
@@ -215,7 +226,9 @@ double    g_center       = 0.0;   // ราคาเส้นกลาง Regres
 double    g_sigma        = 0.0;   // ตัวหาร Regression ที่ใช้จริง
 double    g_sma_mean     = 0.0;   // ราคา SMA20 (รวมแท่งปัจจุบัน)
 double    g_sma_sd       = 0.0;
-bool      g_sigma_floor  = false;
+double    g_sd_res       = 0.0;   // SD รอบเส้นถดถอย (แท่งปิด)
+double    g_sig_long     = 0.0;   // σ_long
+double    g_z_f          = 1.0;   // สัดส่วนเวลาที่ผ่านไปของแท่งปัจจุบัน (f)
 double    g_bar0_hi      = 0.0;
 double    g_bar0_lo      = 0.0;
 double    g_bar0_open    = 0.0;
@@ -359,146 +372,143 @@ string BarMinText(datetime t) {
 
 
 //====================================================================
-// 🧮 Z-SCORE ENGINE
+// 🧮 Z-SCORE ENGINE (v18.70)
+//   Z_reg = (ราคา − ŷ) / √(sd_res² + (c·σ_long)² + f·σ_long²)
+//     เส้นถดถอยจากแท่งปิด n-1 แท่ง (x = 0..n-2) ไม่รวมราคาปัจจุบัน → ŷ = ra + rb·(n-2+f)
+//   Z_SMA = (ราคา − SMA n) / SD n (แท่งปิด n-1 แท่ง + ราคาปัจจุบัน) — เหมือนเดิม
 //====================================================================
-bool ComputeZ(double sy, double sxy, double syy, double y_last, double sd, double sdd,
-              double &z_reg, double &z_sma, double &fit, double &sigma, bool &floored,
-              double &mean, double &sd_sma) {
-   double n   = (double)InpZ_Period;
-   double sx  = n * (n - 1.0) / 2.0;
-   double sxx = (n - 1.0) * n * (2.0 * n - 1.0) / 6.0;
+// สัดส่วนเวลาที่ผ่านไปของแท่ง (0..1) ณ เวลา t_sec | ปิดการชดเชย (InpZ_BarTimeAdj = false) → 1 เสมอ
+double BarFrac(double t_sec, datetime bar_t, long per) {
+   if(!InpZ_BarTimeAdj || per <= 0) return 1.0;
+   double f = (t_sec - (double)bar_t) / (double)per;
+   return MathMax(0.0, MathMin(1.0, f));
+}
 
-   mean          = sy / n;
-   double var_sm = syy / n - mean * mean;
-   if(var_sm <= 0.0) return false;
-   sd_sma        = MathSqrt(var_sm);
-
-   double denom = n * sxx - sx * sx;
-   double b     = (n * sxy - sx * sy) / denom;
-   double a     = (sy - b * sx) / n;
-   fit          = a + b * (n - 1.0);
-
-   double ssr = syy - a * sy - b * sxy;
-   if(ssr < 0.0) ssr = 0.0;
-   double sd_res = MathSqrt(ssr / n);
-
-   // StdDev ของส่วนต่างราคาต่อแท่ง (n-1 ค่า) — สเกลความผันผวนที่ไม่พองตามความชันเทรนด์
-   double m      = n - 1.0;
-   double md     = sd / m;
-   double var_d  = sdd / m - md * md;
-   double sd_min = (var_d > 0.0) ? MathSqrt(var_d) * InpSigmaFloorMult : 0.0;
-
-   floored = (sd_res < sd_min);
-   sigma   = floored ? sd_min : sd_res;
-   if(sigma <= 0.0) return false;
-
-   z_reg = (y_last - fit)  / sigma;
-   z_sma = (y_last - mean) / sd_sma;
+// σ_long ของแท่ง j ในอาร์เรย์ราคาปิด c[] (เรียงเก่า → ใหม่): SD (หาร N) ของ c[k] − c[k-1]
+//   ใช้เฉพาะแท่งก่อนแท่ง j (k ≤ j-1, ย้อนหลังไม่เกิน InpZ_VolBars ค่า) | ต้องมีอย่างน้อย InpZ_Period − 1 ค่า
+bool SigmaBefore(const double &c[], int j, double &sig) {
+   sig = 0.0;
+   if(j < 1 || j > ArraySize(c)) return false;
+   int k0 = MathMax(1, j - InpZ_VolBars);
+   int m  = j - k0;
+   if(m < InpZ_Period - 1) return false;
+   double s = 0.0, ss = 0.0;
+   for(int k = k0; k < j; k++) { double d = c[k] - c[k - 1]; s += d; ss += d * d; }
+   double md = s / m, v = ss / m - md * md;
+   if(v <= 0.0) return false;
+   sig = MathSqrt(v);
    return true;
 }
 
-bool BuildZCache(const double &c[], ZCache &zc) {
-   int n = InpZ_Period;
-   zc.ok  = false;
-   zc.ref = c[n - 1];
-
-   // 1. Z ตอนปิดแท่งล่าสุด (n แท่งปิด, แท่งล่าสุดอยู่ x = n-1)
-   double sy = 0.0, sxy = 0.0, syy = 0.0, sd = 0.0, sdd = 0.0;
-   for(int k = 0; k < n; k++) {
-      double y = c[k] - zc.ref;
-      sy += y; sxy += k * y; syy += y * y;
-      if(k > 0) { double d = c[k] - c[k - 1]; sd += d; sdd += d * d; }
+// แคชของแท่งปิด n-1 แท่งที่จบที่ c[last] (x = 0..n-2) + σ_long
+bool ZCacheFrom(const double &c[], int last, double sig, ZCache &zc) {
+   int m = InpZ_Period - 1;
+   zc.ok = false;
+   if(last - m + 1 < 0 || last >= ArraySize(c) || sig <= 0.0) return false;
+   zc.ref = c[last];
+   double sy = 0.0, sxy = 0.0, syy = 0.0;
+   for(int x = 0; x < m; x++) {
+      double y = c[last - m + 1 + x] - zc.ref;
+      sy += y; sxy += x * y; syy += y * y;
    }
-   double zr, zs, fit, sig, mn, ssd;
-   bool   fl;
-   if(ComputeZ(sy, sxy, syy, 0.0, sd, sdd, zr, zs, fit, sig, fl, mn, ssd)) { zc.prev_zr = zr; zc.prev_zs = zs; }
-   else                                                                     { zc.prev_zr = 0.0; zc.prev_zs = 0.0; }
-
-   // 2. แคชแท่งปิด n-1 แท่งล่าสุดสำหรับคำนวณสด (x = 0..n-2) + ส่วนต่างระหว่างแท่งปิด (n-2 ค่า)
-   zc.sY = 0.0; zc.sXY = 0.0; zc.sYY = 0.0; zc.sD = 0.0; zc.sDD = 0.0;
-   for(int k = 1; k < n; k++) {
-      double y = c[k] - zc.ref;
-      int    x = k - 1;
-      zc.sY += y; zc.sXY += x * y; zc.sYY += y * y;
-      if(k > 1) { double d = c[k] - c[k - 1]; zc.sD += d; zc.sDD += d * d; }
-   }
-   zc.last_close = c[n - 1];
-   zc.ok = true;
+   double dm  = (double)m;
+   double sx  = dm * (dm - 1.0) / 2.0;
+   double sxx = (dm - 1.0) * dm * (2.0 * dm - 1.0) / 6.0;
+   double den = dm * sxx - sx * sx;
+   if(den <= 0.0) return false;
+   zc.rb     = (dm * sxy - sx * sy) / den;
+   zc.ra     = (sy - zc.rb * sx) / dm;
+   double ssr = syy - zc.ra * sy - zc.rb * sxy;
+   zc.sd_res = (ssr > 0.0) ? MathSqrt(ssr / dm) : 0.0;
+   zc.sY     = sy;
+   zc.sYY    = syy;
+   zc.sig    = sig;
+   zc.ok     = true;
    return true;
 }
 
-bool ZAtPrice(const ZCache &zc, double price, double &zr, double &zs,
-              double &fit, double &sig, bool &fl, double &mn, double &ssd) {
+// ตัวหาร Z_reg ที่เวลาในแท่ง f (ไม่ขึ้นกับราคา)
+double RegDen(const ZCache &zc, double f) {
+   double cs = InpZ_VolMult * zc.sig;
+   return MathSqrt(zc.sd_res * zc.sd_res + cs * cs + f * zc.sig * zc.sig);
+}
+
+// เส้นถดถอยที่ต่อออกไปถึงเวลาในแท่ง f (เทียบ ref)
+double RegFit(const ZCache &zc, double f) { return zc.ra + zc.rb * (InpZ_Period - 2.0 + f); }
+
+// Z_reg + Z_SMA ที่ราคา price, เวลาในแท่ง f | fit / mn เทียบ ref, sig = ตัวหาร Z_reg, ssd = SD ของ Z_SMA
+bool ZAtPrice(const ZCache &zc, double price, double f, double &zr, double &zs,
+              double &fit, double &sig, double &mn, double &ssd) {
    if(!zc.ok) return false;
-   double n  = (double)InpZ_Period;
-   double y  = price - zc.ref;
-   double d0 = price - zc.last_close;
-   return ComputeZ(zc.sY + y, zc.sXY + (n - 1.0) * y, zc.sYY + y * y, y,
-                   zc.sD + d0, zc.sDD + d0 * d0, zr, zs, fit, sig, fl, mn, ssd);
+   double n   = (double)InpZ_Period;
+   double y   = price - zc.ref;
+   mn         = (zc.sY + y) / n;
+   double var = (zc.sYY + y * y) / n - mn * mn;
+   if(var <= 0.0) return false;
+   ssd = MathSqrt(var);
+   zs  = (y - mn) / ssd;
+   fit = RegFit(zc, f);
+   sig = RegDen(zc, f);
+   if(sig <= 0.0) return false;
+   zr  = (y - fit) / sig;
+   return true;
 }
 
-// Z ของระบบ sys (0 = Z_reg / 1 = Z_SMA) ที่ราคา price ของแท่งปัจจุบัน
-bool ZSysAt(const ZCache &zc, int sys, double price, double &z) {
+// Z ของระบบ sys (0 = Z_reg / 1 = Z_SMA) ที่ราคา price ของแท่งปัจจุบัน (เวลาในแท่ง f)
+bool ZSysAt(const ZCache &zc, int sys, double price, double f, double &z) {
    double zr, zs, fit, sig, mn, ssd;
-   bool   fl;
-   if(!ZAtPrice(zc, price, zr, zs, fit, sig, fl, mn, ssd)) return false;
+   if(!ZAtPrice(zc, price, f, zr, zs, fit, sig, mn, ssd)) return false;
    z = (sys == 0) ? zr : zs;
    return true;
 }
 
-// ราคาที่ทำให้ Z ของระบบ sys (ทิศของฝั่ง) = target ในแท่งปัจจุบัน — ขยายช่วงจากค่าเฉลี่ยทีละเท่าตัว แล้วแบ่งครึ่ง (bisection, จาก v16)
-bool LevelPrice(const ZCache &zc, int sys, int side, double target, double &price) {
+// ราคาที่ทำให้ Z ของระบบ sys (ทิศของฝั่ง) = target ในแท่งปัจจุบัน (เวลาในแท่ง f)
+//   Z_reg: เส้นตรงตามราคา → คำนวณตรง | Z_SMA: ขยายช่วงจากค่าเฉลี่ยทีละเท่าตัว แล้วแบ่งครึ่ง (bisection, จาก v16)
+bool LevelPrice(const ZCache &zc, int sys, int side, double target, double f, double &price) {
    if(!zc.ok) return false;
+   double g = (side == 0) ? 1.0 : -1.0;
+   if(sys == 0) {
+      double den = RegDen(zc, f);
+      if(den <= 0.0) return false;
+      price = zc.ref + RegFit(zc, f) + g * target * den;
+      return true;
+   }
    double m1   = InpZ_Period - 1.0;
    double mean = zc.ref + zc.sY / m1;
    double var  = zc.sYY / m1 - (zc.sY / m1) * (zc.sY / m1);
    double step = (var > 0.0) ? MathSqrt(var) : PtsToPrice(1000.0);
-   double g    = (side == 0) ? 1.0 : -1.0;
    double lo = mean, hi = mean, z;
    bool   found = false;
    for(int k = 0; k < 12; k++) {   // 1, 2, 4 … SD — หยุดเมื่อเกิน 400 SD
       double d = step * MathPow(2.0, k);
       if(d > step * 400.0) break;
       hi = mean + g * d;
-      if(!ZSysAt(zc, sys, hi, z)) return false;
+      if(!ZSysAt(zc, sys, hi, f, z)) return false;
       if(g * z >= target) { found = true; break; }
       lo = hi;
    }
    if(!found) return false;
    for(int it = 0; it < 60; it++) {
       double mid = (lo + hi) / 2.0;
-      if(!ZSysAt(zc, sys, mid, z)) return false;
+      if(!ZSysAt(zc, sys, mid, f, z)) return false;
       if(g * z >= target) hi = mid; else lo = mid;
    }
    price = hi;
    return true;
 }
 
-bool ZForBarPrice(const double &c[], int j, double price, double &z_reg, double &z_sma) {
-   int n = InpZ_Period;
-   if(j < n - 1) return false;
-   double ref = c[j - 1];
-   double sy = 0.0, sxy = 0.0, syy = 0.0, sd = 0.0, sdd = 0.0;
-   for(int k = 0; k < n - 1; k++) {
-      int    idx = j - (n - 1) + k;
-      double y   = c[idx] - ref;
-      sy += y; sxy += k * y; syy += y * y;
-      if(k > 0) { double d = c[idx] - c[idx - 1]; sd += d; sdd += d * d; }
-   }
-   double y = price - ref;
-   sy += y; sxy += (n - 1) * y; syy += y * y;
-   double d0 = price - c[j - 1];
-   sd += d0; sdd += d0 * d0;
-   double fit, sig, mn, ssd;
-   bool   fl;
-   return ComputeZ(sy, sxy, syy, y, sd, sdd, z_reg, z_sma, fit, sig, fl, mn, ssd);
+// Z ของแท่ง j ในอาร์เรย์ราคาปิด c[] ที่ราคา price (เวลาในแท่ง f, σ_long = sig) — ใช้แท่งปิดก่อนแท่ง j
+bool ZForBarPrice(const double &c[], int j, double sig, double price, double f, double &z_reg, double &z_sma) {
+   ZCache zc;
+   if(!ZCacheFrom(c, j - 1, sig, zc)) return false;
+   double fit, den, mn, ssd;
+   return ZAtPrice(zc, price, f, z_reg, z_sma, fit, den, mn, ssd);
 }
 
 double FloatAtOpen(const ZCache &zc, double open, double &sma, double &sd) {
    double zr, zs, fit, sig, mn, ssd;
-   bool   fl;
    sma = 0.0; sd = 0.0;
-   if(open <= 0.0 || !ZAtPrice(zc, open, zr, zs, fit, sig, fl, mn, ssd) || ssd <= 0.0) return 0.0;
+   if(open <= 0.0 || !ZAtPrice(zc, open, 0.0, zr, zs, fit, sig, mn, ssd) || ssd <= 0.0) return 0.0;
    sma = zc.ref + mn;
    sd  = ssd;
    return (open - sma) / sd;
@@ -585,7 +595,7 @@ string HuntComment(const Hunt &H, int side) { return StringFormat("%s %s-%s%d-%d
 
 // อัปเดตชุดล่าของระบบ sys (0 = Z_reg / 1 = Z_SMA) ด้วยราคา + Z ของ tick: เริ่ม / จบชุด → จดยอดในขั้น → แตะขั้นใหม่ = ขั้นทำงาน (armed, ยอดเริ่มใหม่, ล็อกราคาขั้นถัดไป)
 //   ต้องเป็นยอดใหม่ของชุดก่อน → ขั้นใหม่ = Z ของระบบถึงขั้นที่สูงกว่า (และห่างขั้นเดิม ≥ InpRungMinGap_Pts) หรือ Bid เลยราคาขั้น Z ถัดไปที่ล็อกไว้
-void HuntUpdate(Hunt &H, int sys, int side, double zr, double zs, double bid, double ask, datetime t, int &seq, const ZCache &zc) {
+void HuntUpdate(Hunt &H, int sys, int side, double zr, double zs, double bid, double ask, datetime t, int &seq, const ZCache &zc, double f) {
    int    g  = SideG(side);
    double zd = g * ((sys == 0) ? zr : zs);
    double pe = (side == 0) ? bid : ask;
@@ -609,7 +619,7 @@ void HuntUpdate(Hunt &H, int sys, int side, double zr, double zs, double bid, do
    H.e     = pe;
    H.armed = true;
    double p;
-   H.npx = (LevelPrice(zc, H.sys, side, RungZ(H.rung + 1), p) && g * (p - bid) >= gap) ? p : bid + g * gap;
+   H.npx = (LevelPrice(zc, H.sys, side, RungZ(H.rung + 1), f, p) && g * (p - bid) >= gap) ? p : bid + g * gap;   // ราคาขั้นถัดไป ณ เวลาที่แตะขั้น (f ตอนนี้)
 }
 
 // Stop ถูกเกี่ยว → ขั้นนี้ใช้แล้ว (ไม้ถัดไปรอขั้นถัดไป)
@@ -822,10 +832,12 @@ bool RefreshClosedBars() {
    datetime t0 = CurrentZBarTime();
    if(t0 == 0) return false;
    if(g_z_ready && t0 == g_zbar_time) return true;
-   int    n = InpZ_Period;
+   int    n   = InpZ_Period;
+   int    cnt = MathMax(n, InpZ_VolBars + 1);   // แท่งปิดสำหรับเส้นถดถอย + σ_long
    double c[];
-   if(CopyClose(_Symbol, InpZ_Timeframe, 1, n, c) != n) { g_z_ready = false; return false; }
-   BuildZCache(c, g_zc);
+   double sig = 0.0;
+   int    got = CopyClose(_Symbol, InpZ_Timeframe, 1, cnt, c);
+   if(got < n || !SigmaBefore(c, got, sig) || !ZCacheFrom(c, got - 1, sig, g_zc)) { g_z_ready = false; return false; }
    g_ref       = g_zc.ref;
    g_bar0_hi   = iHigh(_Symbol, InpZ_Timeframe, 0);
    g_bar0_lo   = iLow (_Symbol, InpZ_Timeframe, 0);
@@ -841,12 +853,13 @@ bool UpdateZ(double bid) {
    if(!RefreshClosedBars()) return false;
    if(bid > g_bar0_hi) g_bar0_hi = bid;
    if(g_bar0_lo <= 0.0 || bid < g_bar0_lo) g_bar0_lo = bid;
+   g_z_f = BarFrac((double)NowMsc() / 1000.0, g_zbar_time, PeriodSeconds(InpZ_Timeframe));
    double zr, zs, fit, sig, mn, ssd;
-   bool   fl;
-   if(!ZAtPrice(g_zc, bid, zr, zs, fit, sig, fl, mn, ssd)) return false;
+   if(!ZAtPrice(g_zc, bid, g_z_f, zr, zs, fit, sig, mn, ssd)) return false;
    g_z_reg = zr; g_z_sma = zs;
    g_z     = (MathAbs(zr) >= MathAbs(zs)) ? zr : zs;
-   g_sma_mean = g_ref + mn; g_sma_sd = ssd; g_center = g_ref + fit; g_sigma = sig; g_sigma_floor = fl;
+   g_sma_mean = g_ref + mn; g_sma_sd = ssd; g_center = g_ref + fit; g_sigma = sig;
+   g_sd_res = g_zc.sd_res; g_sig_long = g_zc.sig;
    g_z_valid = true;
    return true;
 }
@@ -878,7 +891,7 @@ string FillMsg(const Hunt &H, int s) {
 //   อัปเดตขั้น / ยอด → ลบ Stop ที่ไม่ควรมี (นอกชุดล่า / ขั้นนี้เข้าแล้ว / หยุดชุด / ช่วงห้ามเข้า / ใกล้ตลาดพัก / สเปรดกว้าง / แท่งเล็ก / วินาทีท้ายแท่ง / ใบซ้ำ / ออเดอร์ชนิดอื่น) → วางที่ขาด → ขยับตามยอด / ขั้น
 void HuntLiveSync(datetime now, int ts, long now_msc, double bid, double ask) {
    if(!g_z_valid) return;
-   for(int h = 0; h < 4; h++) if(SysOn(h / 2)) HuntUpdate(g_h[h], h / 2, h % 2, g_z_reg, g_z_sma, bid, ask, now, g_hunt_seq[h / 2], g_zc);
+   for(int h = 0; h < 4; h++) if(SysOn(h / 2)) HuntUpdate(g_h[h], h / 2, h % 2, g_z_reg, g_z_sma, bid, ask, now, g_hunt_seq[h / 2], g_zc, g_z_f);
    bool allowed = (ts == TS_OPEN) && !NearBreak(now) && TradeAllowed() && !SpreadBlocked(g_spread_blk, bid, ask) && BarRangeOK(g_bar0_hi, g_bar0_lo) && !NearBarEnd(now);
    bool want[4], seen[4];
    for(int h = 0; h < 4; h++) { want[h] = allowed && SysOn(h / 2) && HuntWant(g_h[h]); seen[h] = false; }
@@ -1175,7 +1188,7 @@ void SetBarZLabels(const BarView &v) {
 
 void EvaluateClosedBars(int from_shift, int bars) {
    int n   = InpZ_Period;
-   int cnt = bars + n - 1;
+   int cnt = bars + MathMax(n - 1, InpZ_VolBars);   // + ประวัติสำหรับ σ_long
    MqlRates r[];
    double   c[];
    int got = CopyRates(_Symbol, InpZ_Timeframe, from_shift, cnt, r);
@@ -1185,8 +1198,11 @@ void EvaluateClosedBars(int from_shift, int bars) {
    for(int j = MathMax(n - 1, got - bars); j < got; j++) {
       BarView v;
       v.t = r[j].time; v.hi = r[j].high; v.lo = r[j].low; v.open = r[j].open;
-      v.ok[0] = ZForBarPrice(c, j, r[j].high, v.zr[0], v.zs[0]);
-      v.ok[1] = ZForBarPrice(c, j, r[j].low,  v.zr[1], v.zs[1]);
+      double sg = 0.0;
+      bool   sok = SigmaBefore(c, j, sg);
+      v.zr[0] = 0.0; v.zs[0] = 0.0; v.zr[1] = 0.0; v.zs[1] = 0.0;
+      v.ok[0] = sok && ZForBarPrice(c, j, sg, r[j].high, 1.0, v.zr[0], v.zs[0]);   // แท่งปิดแล้ว: f = 1 (ไม่รู้เวลาที่ทำ High / Low)
+      v.ok[1] = sok && ZForBarPrice(c, j, sg, r[j].low,  1.0, v.zr[1], v.zs[1]);
       double sma = 0.0, sd = 0.0;
       v.fz = SmaSdAt(c, j, r[j].open, sma, sd) ? (r[j].open - sma) / sd : 0.0;
       SetBarZLabels(v);
@@ -1205,9 +1221,8 @@ void UpdateBarZLabels() {
    px[0] = g_bar0_hi; px[1] = g_bar0_lo;
    for(int s = 0; s < 2; s++) {
       double fit, sig, mn, ssd;
-      bool   fl;
       v.zr[s] = 0.0; v.zs[s] = 0.0;
-      v.ok[s] = (px[s] > 0.0) && ZAtPrice(g_zc, px[s], v.zr[s], v.zs[s], fit, sig, fl, mn, ssd);
+      v.ok[s] = (px[s] > 0.0) && ZAtPrice(g_zc, px[s], g_z_f, v.zr[s], v.zs[s], fit, sig, mn, ssd);
    }
    SetBarZLabels(v);
 }
@@ -1346,7 +1361,7 @@ void ReplayReset() {
 
 bool ReplayLoadRates() {
    int per_day = (int)(DAY_SEC / MathMax(60, PeriodSeconds(InpZ_Timeframe)));
-   int count   = (InpReplayDays + 4) * per_day + InpZ_Period + 10;
+   int count   = (InpReplayDays + 4) * per_day + InpZ_Period + InpZ_VolBars + 10;   // + ประวัติสำหรับ σ_long
    int got = CopyRates(_Symbol, InpZ_Timeframe, 0, count, g_rr);
    return (got > InpZ_Period + 3);
 }
@@ -1359,12 +1374,15 @@ void ReplayEnterBar(int b) {
    g_rp_bar_t = g_rr[b].time;
    g_rp_bhi = 0.0; g_rp_blo = 0.0;   // แท่งใหม่: เริ่มจด High / Low ใหม่ (จาก tick ไม่ใช้ High / Low ของแท่งที่รู้ล่วงหน้า)
    g_rp_zc.ok = false;
-   int n = InpZ_Period;
-   if(b >= n) {
+   int n  = InpZ_Period;
+   int k0 = MathMax(0, b - InpZ_VolBars - 1);
+   int m  = b - k0;   // แท่งปิดก่อนแท่ง b (เส้นถดถอย + σ_long)
+   if(m >= n) {
       double c[];
-      ArrayResize(c, n);
-      for(int i = 0; i < n; i++) c[i] = g_rr[b - n + i].close;
-      BuildZCache(c, g_rp_zc);
+      double sig = 0.0;
+      ArrayResize(c, m);
+      for(int i = 0; i < m; i++) c[i] = g_rr[k0 + i].close;
+      if(SigmaBefore(c, m, sig)) ZCacheFrom(c, m - 1, sig, g_rp_zc);
    }
 }
 
@@ -1492,8 +1510,8 @@ void ReplayTick(const MqlTick &tk) {
    ReplayTimeEvents(msc);                 // A) ตัดจบตามเวลา / ปิดสุดสัปดาห์ (ราคาของ tick ก่อนหน้า)
    if(!ReplayBarFor(t)) return;           // B) แคช Z ของแท่งของ tick นี้
    double zr = 0.0, zs = 0.0, fit, sig, mn, ssd;
-   bool   fl;
-   bool   zok = ZAtPrice(g_rp_zc, bid, zr, zs, fit, sig, fl, mn, ssd);
+   double rf  = BarFrac((double)msc / 1000.0, g_rp_bar_t, PeriodSeconds(InpZ_Timeframe));   // เวลาในแท่งของ tick นี้
+   bool   zok = ZAtPrice(g_rp_zc, bid, rf, zr, zs, fit, sig, mn, ssd);
    if(zok) { g_rp_zr = zr; g_rp_zs = zs; }
    if(bid > g_rp_bhi) g_rp_bhi = bid;
    if(g_rp_blo <= 0.0 || bid < g_rp_blo) g_rp_blo = bid;
@@ -1509,7 +1527,7 @@ void ReplayTick(const MqlTick &tk) {
          ReplayOpen(h, msc, (s == 0) ? bid : ask);
          HuntFilled(g_rh[h]);
       }
-      if(zok) HuntUpdate(g_rh[h], h / 2, s, g_rp_zr, g_rp_zs, bid, ask, t, g_rp_hunt_seq[h / 2], g_rp_zc);
+      if(zok) HuntUpdate(g_rh[h], h / 2, s, g_rp_zr, g_rp_zs, bid, ask, t, g_rp_hunt_seq[h / 2], g_rp_zc, rf);
       if(allowed && !bar_ok && HuntWant(g_rh[h]) && g_rp_blk_bar != g_rp_bar_t) { g_rp_blk_bar = g_rp_bar_t; g_rp_blk_n++; }
       if(!(allowed && bar_ok && HuntWant(g_rh[h]))) { g_rh[h].on = false; continue; }
       double p = ND(HuntStopPx(g_rh[h], s)), sl = ND(HuntSLPx(g_rh[h], s)), tp = 0.0;
@@ -1824,7 +1842,7 @@ void UpdateH1Bands() {
    ENUM_TIMEFRAMES stf = (PeriodSeconds(InpZ_Timeframe) <= 3600) ? InpZ_Timeframe : PERIOD_M15;   // แท่งย่อย (M15) ต้องไม่ใหญ่กว่า H1
    long            sec = PeriodSeconds(stf);
    MqlRates        r[], m[];
-   int got = CopyRates(_Symbol, PERIOD_H1, 0, InpH1BandDays * 24 + n + 5, r);
+   int got = CopyRates(_Symbol, PERIOD_H1, 0, InpH1BandDays * 24 + n + InpZ_VolBars + 5, r);   // + ประวัติสำหรับ σ_long (H1)
    int gm  = CopyRates(_Symbol, stf, 0, (int)(InpH1BandDays * DAY_SEC / sec) + 8, m);
    if(got < n + 1 || gm < 1) return;   // ประวัติยังไม่พร้อม → ลองใหม่รอบหน้า
    double c[];
@@ -1836,6 +1854,9 @@ void UpdateH1Bands() {
    datetime from = m[gm - 1].time - (datetime)((long)InpH1BandDays * DAY_SEC);
    double   pmin = DBL_MAX, pmax = 0.0;
    int      j    = 0;
+   int      sj   = -1;      // แท่ง H1 ที่คำนวณ σ_long ไว้แล้ว
+   bool     sok  = false;
+   double   sjv  = 0.0;
    for(int k = 0; k < gm; k++) {
       dir[k] = 0; mask[k] = 0; hj[k] = -1; zrx[k] = 0.0; zsx[k] = 0.0;
       while(j + 1 < got && r[j + 1].time <= m[k].time) j++;   // แท่ง H1 ที่ครอบแท่ง M15 นี้
@@ -1843,8 +1864,10 @@ void UpdateH1Bands() {
       hj[k] = j;
       if(m[k].low  < pmin) pmin = m[k].low;
       if(m[k].high > pmax) pmax = m[k].high;
+      if(j != sj) { sj = j; sok = SigmaBefore(c, j, sjv); }
+      double hf = BarFrac((double)((long)m[k].time + sec), r[j].time, 3600);   // เวลาในชั่วโมง = ปลายแท่ง M15 นี้
       double rh, sh, rl, sl;
-      if(!ZForBarPrice(c, j, m[k].high, rh, sh) || !ZForBarPrice(c, j, m[k].low, rl, sl)) continue;
+      if(!sok || !ZForBarPrice(c, j, sjv, m[k].high, hf, rh, sh) || !ZForBarPrice(c, j, sjv, m[k].low, hf, rl, sl)) continue;
       int mu = (rh >= InpH1BandZ ? 1 : 0) | (sh >= InpH1BandZ ? 2 : 0);
       int md = (rl <= -InpH1BandZ ? 1 : 0) | (sl <= -InpH1BandZ ? 2 : 0);
       if(mu == 0 && md == 0) continue;
@@ -1890,20 +1913,17 @@ void UpdateH1Bands() {
       datetime t0 = m[k0].time, t1 = (datetime)((long)m[k1].time + sec);
       string   id = IntegerToString((long)t0) + "_" + IntegerToString(d);
       string   nr = pre + "R" + id, nt = pre + "T" + id;
-      string   lv = "";   // ราคาเกณฑ์ของแต่ละชั่วโมงในแถบ (คงที่ทั้งชั่วโมง)
+      string   lv = "";   // ราคาเกณฑ์ของแต่ละชั่วโมงในแถบ (REG คิด ณ ปลายชั่วโมง f = 1)
       int      hp = -1, hc = 0;
       for(int q = k0; q <= k1 && hc < 4; q++) {
          int jh = hj[q];
          if(jh == hp || jh < n) continue;
          hp = jh; hc++;
-         double cc[];
-         ArrayResize(cc, n);
-         for(int i = 0; i < n; i++) cc[i] = c[jh - n + i];
          ZCache zc;
-         double pr = 0.0, ps = 0.0;
-         if(!BuildZCache(cc, zc)) continue;
-         bool okr = LevelPrice(zc, 0, (d > 0 ? 0 : 1), InpH1BandZ, pr), oks = LevelPrice(zc, 1, (d > 0 ? 0 : 1), InpH1BandZ, ps);
-         lv += StringFormat("\nเกณฑ์ชั่วโมง %s: REG %s %s / SMA %s %s", TimeToString(r[jh].time, TIME_MINUTES), (d > 0 ? "≥" : "≤"), (okr ? DoubleToString(pr, _Digits) : "-"),
+         double pr = 0.0, ps = 0.0, sg = 0.0;
+         if(!SigmaBefore(c, jh, sg) || !ZCacheFrom(c, jh - 1, sg, zc)) continue;
+         bool okr = LevelPrice(zc, 0, (d > 0 ? 0 : 1), InpH1BandZ, 1.0, pr), oks = LevelPrice(zc, 1, (d > 0 ? 0 : 1), InpH1BandZ, 1.0, ps);
+         lv += StringFormat("\nเกณฑ์ชั่วโมง %s: REG (ปลายชม.) %s %s / SMA %s %s", TimeToString(r[jh].time, TIME_MINUTES), (d > 0 ? "≥" : "≤"), (okr ? DoubleToString(pr, _Digits) : "-"),
                             (d > 0 ? "≥" : "≤"), (oks ? DoubleToString(ps, _Digits) : "-"));
       }
       string   tip = StringFormat("H1 %s%.1f (%s) | %s | %s – %s (%d แท่ง %s) | Z_reg สุด %+.2f / Z_SMA สุด %+.2f", (d > 0 ? "Z ≥ +" : "Z ≤ −"), InpH1BandZ,
@@ -1981,7 +2001,7 @@ void UpdateLiveZLabel(double bid) {
    ObjectSetString(0,  LABEL_LIVE_Z, OBJPROP_TEXT, text);
    ObjectSetInteger(0, LABEL_LIVE_Z, OBJPROP_COLOR, LiveZColor(g_z));
    ObjectSetString(0,  LABEL_LIVE_Z, OBJPROP_TOOLTIP,
-                   StringFormat("Z_reg %+.3f (กลาง %s) | Z_SMA %+.3f (SMA20 %s) | F %+.2f", g_z_reg, DoubleToString(g_center, _Digits),
+                   StringFormat("Z_reg %+.3f (เส้น %s) | Z_SMA %+.3f (SMA20 %s) | F %+.2f", g_z_reg, DoubleToString(g_center, _Digits),
                                 g_z_sma, DoubleToString(g_sma_mean, _Digits), g_bar0_fz));
    g_live_z_text = text;
    g_live_z_y    = y;
@@ -2136,7 +2156,7 @@ void UpdateDashboard(int ts, datetime now) {
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    int pc[];
    CountPositions(pc);
-   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.50 — 2 ระบบ: REG (Z_reg, Magic %I64d) %s / SMA (Z_SMA, Magic %I64d) %s — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
+   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.70 — 2 ระบบ: REG (Z_reg, Magic %I64d) %s / SMA (Z_SMA, Magic %I64d) %s — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
                              SysMagic(0), (InpUseReg ? "เปิด" : "ปิด"), SysMagic(1), (InpUseSma ? "เปิด" : "ปิด"),
                              InpHuntStartZ, InpRungStep_Z, InpRungMinGap_Pts,
                              InpMinBarRange_Pts, InpNoStopBarEnd_Sec,
@@ -2144,9 +2164,10 @@ void UpdateDashboard(int ts, datetime now) {
                              InpExitMinutes, InpExitBeforeBreak_Sec,
                              (InpHuntMaxLosses > 0 ? IntegerToString(InpHuntMaxLosses) : "ไม่จำกัด"),
                              (InpHuntMaxLoss_Pts > 0.0 ? DoubleToString(InpHuntMaxLoss_Pts, 0) : "ไม่จำกัด"));
-   msg += g_z_valid ? StringFormat("Z (%s, %d) : Z_reg %+.2f (กลาง %s, σ %.0f จุด%s) | Z_SMA %+.2f (SMA20 %s, σ %.0f จุด) | F %+.2f\n",
+   msg += g_z_valid ? StringFormat("Z (%s, %d) : Z_reg %+.2f (เส้น %s, ตัวหาร %.0f จุด = √(sd_res %.0f² + (%.2f×σ_long %.0f)² + f %.2f×σ_long²)) | Z_SMA %+.2f (SMA20 %s, σ %.0f จุด) | F %+.2f\n",
                                    EnumToString(InpZ_Timeframe), InpZ_Period, g_z_reg, DoubleToString(g_center, _Digits), PriceToPts(g_sigma),
-                                   (g_sigma_floor ? " พื้น" : ""), g_z_sma, DoubleToString(g_sma_mean, _Digits), PriceToPts(g_sma_sd), g_bar0_fz)
+                                   PriceToPts(g_sd_res), InpZ_VolMult, PriceToPts(g_sig_long), g_z_f,
+                                   g_z_sma, DoubleToString(g_sma_mean, _Digits), PriceToPts(g_sma_sd), g_bar0_fz)
                     : "Z : รอข้อมูลแท่งเทียน...\n";
    if(InpMinBarRange_Pts > 0.0) {
       bool bok = BarRangeOK(g_bar0_hi, g_bar0_lo);
@@ -2174,6 +2195,10 @@ void UpdateDashboard(int ts, datetime now) {
 //====================================================================
 int OnInit() {
    if(InpZ_Period < 3) { Print("❌ Period ต้องอย่างน้อย 3"); return(INIT_PARAMETERS_INCORRECT); }
+   if(InpZ_VolBars < InpZ_Period || InpZ_VolBars > 5000 || InpZ_VolMult < 0.0) {
+      Print("❌ Z_reg: InpZ_VolBars ต้องอยู่ระหว่าง InpZ_Period-5000 แท่ง, InpZ_VolMult ≥ 0");
+      return(INIT_PARAMETERS_INCORRECT);
+   }
    if(InpBarZBars < 1 || InpBarZBars > 20000) { Print("❌ InpBarZBars ต้องอยู่ระหว่าง 1-20000"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpReplayDays < 1 || InpReplayDays > 60) { Print("❌ InpReplayDays ต้องอยู่ระหว่าง 1-60"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpH1BandDays < 1 || InpH1BandDays > 120 || InpH1BandZ <= 0.0) { Print("❌ แถบ H1: ย้อนหลัง 1-120 วัน, เกณฑ์ Z > 0"); return(INIT_PARAMETERS_INCORRECT); }
@@ -2192,8 +2217,8 @@ int OnInit() {
       return(INIT_PARAMETERS_INCORRECT);
    }
    if(InpHuntMaxLoss_Pts < 0.0 ||
-      InpMaxSpread_Pts <= 0.0 || InpSigmaFloorMult < 0.0 || InpNoTradeAfterOpen_Min < 0 || InpNoTradeBeforeClose_Min < 0 || InpCloseBeforeClose_Min < 0) {
-      Print("❌ หยุดชุดเมื่อขาดทุนสะสม / สเปรด / พื้นตัวหาร / เวลาห้ามเข้าก่อน-หลังตลาด ไม่ถูกต้อง");
+      InpMaxSpread_Pts <= 0.0 || InpNoTradeAfterOpen_Min < 0 || InpNoTradeBeforeClose_Min < 0 || InpCloseBeforeClose_Min < 0) {
+      Print("❌ หยุดชุดเมื่อขาดทุนสะสม / สเปรด / เวลาห้ามเข้าก่อน-หลังตลาด ไม่ถูกต้อง");
       return(INIT_PARAMETERS_INCORRECT);
    }
    if(AccountInfoInteger(ACCOUNT_MARGIN_MODE) != ACCOUNT_MARGIN_MODE_RETAIL_HEDGING) {
