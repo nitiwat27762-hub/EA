@@ -15,9 +15,9 @@ Z = (Bid − ŷ) / √( sdRes² + (c·σ)² + f·σ² )
 - f = fraction of the current bar elapsed, σ = SD of per-bar change over the long run (all SDs divide by N)
 - T = slope / σ separates the cases: FLAT / COUNTER (against the trend) / WITH (in the trend direction), each with its own threshold
 
-## Seven_Lines_Counter_EA
+## EA Counter New Z (formerly Seven_Lines_Counter_EA)
 
-`MQL5/Experts/Seven_Lines_Counter_EA.mq5` (UTF-8 with BOM, so MetaEditor reads the Thai text correctly)
+`MQL5/Experts/EA Counter New Z.mq5` (UTF-8 with BOM, so MetaEditor reads the Thai text correctly)
 
 ### v18.70: new Z_reg equation
 ```
@@ -29,3 +29,13 @@ Z_reg = (Bid − ŷ) / √( sd_res² + (c·σ_long)² + f·σ_long² )
 - Removed `InpSigmaFloorMult` (0.5 × SD floor) because σ_long in the denominator already covers its job
 - Z_SMA unchanged | historical bar labels use f = 1 | H1 bands use f at the end of each M15 bar within the hour
 - Z_reg is now in "normal bars" units, so thresholds 2.5 / 2.0 / step 0.1 need re-tuning with Tick Replay
+
+### v18.80: renamed to EA Counter New Z + REG thresholds by direction
+- T = regression-line slope ÷ σ_long (how many normal bars the line moves per bar)
+- FLAT (|T| < `InpRegTrendFlat` 0.10) → start at `InpRegStartZ_Flat` (2.5)
+- COUNTER (price leaves the line against the trend = pullback) → `InpRegStartZ_Counter` (2.5)
+- WITH (price leaves the line with the trend = acceleration / breakout) → `InpRegStartZ_With` (3.5), or no hunt if `InpRegAllowWith` = false
+- Direction and threshold are locked when the hunt starts; rungs = threshold + k × 0.1; the hunt ends at `InpHuntEndZ` as before
+- `InpRegDirMode` = false → old behavior (2.5 in every case) | the SMA system is unchanged
+- Tick Replay shows REG results split by direction + CSV gets `regime`, `trend_t` columns
+- Object prefix / CSV / order comment changed to `CNZ` | Magic stays 880100: do not run this alongside the old EA on the same account
