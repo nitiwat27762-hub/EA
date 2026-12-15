@@ -1,9 +1,11 @@
 ﻿//+------------------------------------------------------------------+
 //|                                       Seven_Lines_Counter_EA.mq5 |
-//|      Z Rung-Ladder Stop EA for XAUUSD (v18.66)                   |
+//|      Z Rung-Ladder Stop EA for XAUUSD (v18.67, Z2.5)             |
 //+------------------------------------------------------------------+
 //
-// 🎯 นิยามระบบ (v18.66 — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500, SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า + ขยายเวลาพร้อมโล่เมื่อกำไร > 10,000) ประวัติทุกเวอร์ชันอยู่ใน README.md
+// 🎯 นิยามระบบ (EA counter Z2.5 v18.67 = Counter EA v18.66 + ไม้ขยายเวลาแบบใหม่ของ v18.70 — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500,
+//    SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า / ไม้ขยายเวลาเมื่อกำไร > 10,000: โล่ +3,000 ดึง +1,000 ทุกแท่งปิด ออกเมื่อ Z กลับ 1.5)
+//    Magic ค่าเริ่มต้น 880200 / 880201 (ไม่ชนกับ Seven_Lines_Counter_EA) ประวัติทุกเวอร์ชันอยู่ใน README.md
 // 📏 หน่วย "จุด" ทุก input = จุดของราคาทศนิยม 3 ตำแหน่ง (0.001) → 1,000 จุด = 1.000 $ (โบรก 2 ตำแหน่ง แปลงให้อัตโนมัติ)
 //  ล่ายอดเขา / ก้นเหวเมื่อ Z สุดขั้ว: ทุกขั้น Z วาง Stop สวนกลับ → ยอดยังไปต่อ = ชน SL ที่ขั้นถัดไป (นับไม้เสีย)
 //  แล้วขั้นถัดไปวาง Stop ใหม่ วนจนกว่าจะเจอยอดจริง (Stop ถูกเกี่ยวแล้วราคาไม่กลับไปถึงขั้นถัดไป)
@@ -39,15 +41,16 @@
 //  • กรองแท่ง (v18.30): แท่ง M15 ที่กำลังวิ่งกว้าง (High − Low) < 3,000 จุด (v18.61, เดิม 10,000) → งดวาง Stop (ขั้น / ยอดยังนับต่อ) ถึงเกณฑ์แล้วผ่านทั้งแท่ง
 //  • งดวาง Stop 2 วินาทีสุดท้ายของแท่ง M15 (v18.50)
 //
-// ⏱️ ตัดจบไม้ตามเวลา (ทุกไม้ กำไรหรือขาดทุน, ไม่มี TP) + ขยายเวลาเมื่อกำไรดี (v18.66)
+// ⏱️ ตัดจบไม้ตามเวลา (ทุกไม้ กำไรหรือขาดทุน, ไม่มี TP) + ไม้ขยายเวลา (v18.67 = กติกาเดียวกับ Seven_Lines_Counter_EA v18.70)
 //  • v18.61: ปิดเมื่อถือครบ 60 นาทีนับจากเวลาเข้า เช่น เข้า 10:07:20 → ปิด 11:07:20
 //  • ตลาดพัก (รายวัน, หาจาก Session ของโบรก) มาก่อนเวลานั้น → ปิด 60 วินาทีก่อนตลาดพัก
-//  • ขยายเวลา (v18.66): ถึงเวลาตัดจบ (ครบเวลาถือ ไม่ใช่ก่อนตลาดพัก) แล้วกำไร > 10,000 จุด → ย้าย SL เป็นโล่ +3,000 จุดจากราคาเข้า + ขยาย 30 นาที
-//    - ครบ 30 นาทีถัดไป: กำไร > กำไรตอนตรวจครั้งก่อน → โล่ +6,000 + ขยายอีก 30 นาที (โล่ = ครั้งที่ × 3,000) | ไม่มากกว่า (รวมเท่ากัน) → ตัดจบทันที
-//    - ขยายได้สูงสุด 3 ครั้ง (ถือนานสุด 60 + 90 = 150 นาที) | เวลาที่ขยายไม่เลย 60 วินาทีก่อนตลาดพัก (ถึงตรงนั้น = ตัดจบโดยไม่ตรวจกำไร)
-//    - กำไรวัดที่ราคาปิดจริง (SELL = Ask / BUY = Bid) | ราคาย้อนถึงโล่ก่อนย้าย SL สำเร็จ → ปิดไม้ทันที
-//    - ระหว่างมีไม้ที่ขยายเวลา: งดล่าทั้ง 4 ชุด (ลบ Stop ที่รอ + จบชุดล่า) จนกว่าไม้นั้นปิด แล้วเริ่มชุดใหม่ตามกติกาปกติ
-//    - รีสตาร์ท EA: SL อยู่ฝั่งกำไร = ขยายมาแล้ว round(ระยะ SL ÷ 3,000) ครั้ง (ฐานกำไรตรวจครั้งก่อน = 10,000)
+//  • ไม้ขยายเวลา: ระหว่างถือ กำไร > 10,000 จุด (ทันที, ราคาปิดจริง SELL = Ask / BUY = Bid) → โล่ (SL) = ราคาเข้า + 3,000 จุด + ยกเลิกเวลาตัดจบ 60 นาที
+//    - ทุกครั้งที่แท่ง M15 ปิด ดึงโล่ +1,000 จุด (ครั้งแรกเมื่อแท่งที่สร้างโล่ปิด) | โล่ใหม่เลยราคาปัจจุบัน / ราคาย้อนถึงโล่ก่อนย้าย SL สำเร็จ → ปิดไม้ทันที (นับเป็นชนโล่)
+//    - ออกด้วย Z: Z ของระบบของไม้ (ทิศกำไร: BUY = +Z / SELL = −Z) ต้องเลย 1.5 ก่อน (นับตั้งแต่เริ่มขยาย) แล้วกลับมา ≤ 1.5 → ตัดจบ
+//      เช่น ไม้ SELL: Z ลงเลย −1.5 แล้วกลับขึ้นมา −1.5 = ตัดจบ
+//    - ไม่มีเพดานเวลา: ปิดก่อนตลาดพัก 60 วินาที / ก่อนตลาดปิดสัปดาห์ (เหมือนเดิม) เท่านั้น
+//    - ระหว่างมีไม้ขยายเวลา: งดล่าทั้ง 4 ชุด (ลบ Stop ที่รอ + จบชุดล่า) จนกว่าไม้นั้นปิด แล้วเริ่มชุดใหม่ตามกติกาปกติ
+//    - รีสตาร์ท EA: SL อยู่ฝั่งกำไร = ไม้ขยายเวลา (โล่ = SL เดิม, ดึงโล่เมื่อแท่งปัจจุบันปิด, Z ต้องเลย 1.5 ใหม่)
 //  • ปิดทุกไม้ + ลบออเดอร์ 30 นาทีก่อนตลาดปิดสัปดาห์ (เหมือนเดิม)
 //  • ป้ายไม้จำลองบนกราฟ: ข้อความเฉพาะไม้สุดท้ายของแท่ง M15 นั้น + สรุป (แท่งนี้ N ไม้ รวม $x) | ลูกศร / เส้นของทุกไม้ยังอยู่ (ชี้ดูรายละเอียด)
 //
@@ -61,8 +64,8 @@
 // ⏱️ ความถี่: ทุก tick = Z สด / ยอด / ตัดจบตามเวลา / ซิงก์ Stop | ทุก 200 ms (Timer) = เหมือนกัน + ปิดสัปดาห์ | ทุก 1 วินาที = แสดงผล + Tick Replay
 //
 #property copyright   "Commander's Quant System"
-#property version     "18.66"
-#property description "2 ระบบ (Z_reg / Z_SMA) Stop ขั้นบันได Z: ทุก 0.1 Z (เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไป + 100 (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ตัดจบทุกไม้เมื่อถือครบ 60 นาที / 1 นาทีก่อนตลาดพัก สำหรับ XAUUSD (บัญชี Hedging)"
+#property version     "18.67"
+#property description "2 ระบบ (Z_reg / Z_SMA) Stop ขั้นบันได Z: ทุก 0.1 Z (เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไป + 100 (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ตัดจบเมื่อถือครบ 60 นาที / ไม้ขยายเวลา (กำไร > 10,000: โล่ +3,000 +1,000 ต่อแท่ง, ออกเมื่อ Z กลับ 1.5) สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
 
@@ -93,15 +96,15 @@ input double          InpSlippage_Pts      = 300.0;      // Slippage สูง�
 input long            InpMagic             = 880200;     // Magic Number ของระบบ REG (ระบบ SMA = ค่านี้ + 1)
 input string          InpOrderComment      = "7L-CNT";   // คอมเมนต์ออเดอร์ (ต่อท้ายด้วย R- / M- + S / B + เลขชุดล่า-ไม้ที่)
 
-input group "=== 3. ตัดจบไม้ตามเวลา (+ ขยายเวลา / โล่เมื่อกำไรดี) + หยุดชุด ==="
+input group "=== 3. ตัดจบไม้ตามเวลา + ไม้ขยายเวลา (โล่ / Z) + หยุดชุด ==="
 input ENUM_TIMEFRAMES InpExit_Timeframe    = PERIOD_M15; // TF ที่จัดกลุ่มป้ายไม้บนกราฟ (ป้ายข้อความเฉพาะไม้สุดท้ายของแท่ง)
 input int             InpExitMinutes       = 60;         // ตัดจบไม้เมื่อถือครบกี่นาทีนับจากเวลาเข้า (เข้า 10:07 → ปิด 11:07)
 input int             InpExitBeforeBreak_Sec = 60;       // ตลาดพักมาก่อนครบเวลา → ตัดจบก่อนพักกี่วินาที (ช่วงนี้ไม่มี Stop ด้วย)
-input double          InpExtMinProfit_Pts  = 10000.0;    // ขยายเวลาตัดจบ: ถึงเวลาตัดจบแล้วกำไร > กี่จุด → โล่ + ขยายเวลา (0 = ปิดการขยายเวลา)
-input double          InpExtShieldStep_Pts = 3000.0;     // ขยายเวลา: โล่ (SL ฝั่งกำไร) = ครั้งที่ขยาย × ค่านี้ (จุดจากราคาเข้า: 3,000 / 6,000 / 9,000)
-input int             InpExtMinutes        = 30;         // ขยายเวลา: ขยายครั้งละกี่นาที (ครั้งถัดไปต้องกำไรมากกว่าตอนตรวจครั้งก่อน ไม่งั้นตัดจบ)
-input int             InpExtMax            = 3;          // ขยายเวลา: สูงสุดกี่ครั้ง (0 = ปิดการขยายเวลา)
-input bool            InpExtPauseHunt      = true;       // ขยายเวลา: งดล่าทั้ง 4 ชุด (ลบ Stop ที่รอ + จบชุดล่า) จนกว่าไม้ที่ขยายเวลาปิด
+input double          InpExtMinProfit_Pts  = 10000.0;    // ไม้ขยายเวลา: กำไร > กี่จุด (ทันที ระหว่างถือ) → โล่ + ยกเลิกเวลาตัดจบ (0 = ปิด)
+input double          InpExtShieldStep_Pts = 3000.0;     // ไม้ขยายเวลา: โล่แรก (SL ฝั่งกำไร) = ราคาเข้า + กี่จุด
+input double          InpExtShieldBarStep_Pts = 1000.0;  // ไม้ขยายเวลา: ทุกครั้งที่แท่ง (TF ของ Z) ปิด ดึงโล่เพิ่มกี่จุด (เริ่มที่แท่งที่สร้างโล่ปิด, 0 = ไม่ดึง)
+input double          InpExtExitZ          = 1.50;       // ไม้ขยายเวลา: Z ของระบบ (ทิศกำไร) ต้องเลยค่านี้ก่อน แล้วตัดจบเมื่อกลับมา ≤ ค่านี้
+input bool            InpExtPauseHunt      = true;       // ไม้ขยายเวลา: งดล่าทั้ง 4 ชุด (ลบ Stop ที่รอ + จบชุดล่า) จนกว่าไม้นั้นปิด
 input double          InpHuntMaxLoss_Pts   = 0.0;        // หยุดชุดล่า (ไม่วาง Stop ต่อจนจบชุด) เมื่อขาดทุนสะสมของชุด ≥ กี่จุด (0 = ไม่จำกัด)
 input int             InpHuntMaxLosses     = 0;          // หยุดชุดล่า (ไม่วาง Stop ต่อจนจบชุด) เมื่อเสีย (ปิดขาดทุน) ครบกี่ไม้ (0 = ไม่จำกัด)
 
@@ -164,6 +167,7 @@ const long   RUN_GAP_SEC    = 120;         // ช่องว่าง session �
 const double NEAR_ZONE      = 0.5;         // ระยะ "ใกล้เกณฑ์ล่า" สำหรับสีป้าย Z สด
 const int    RP_SKIP_SEC    = 30;          // ดึง tick ช่วงหนึ่งไม่สำเร็จนานเกินนี้ → ข้ามช่วงนั้น
 const long   RP_BUDGET_US   = 150000;      // เล่นซ้ำได้ไม่เกินกี่ไมโครวินาทีต่อรอบ
+const datetime FAR_TIME     = D'3000.01.01 00:00';   // ไม่มีเวลาตัดจบ (ไม้ขยายเวลา: ตัดจบด้วยโล่ / Z / ก่อนตลาดพัก / ปิดสัปดาห์)
 const int    LAYOUT_MAX_SHIFT = 3;         // ป้ายบนแท่งเลื่อนออกจากแท่งได้ไม่เกินกี่แถว (เกิน = ซ่อน)
 
 struct WeekBlock {
@@ -250,7 +254,7 @@ struct PosMon {
    long   open_msc;
    double mfe;            // กำไรสูงสุด (ราคา)
    long   mfe_msc;
-   datetime deadline;     // เวลาตัดจบ (ถือครบ InpExitMinutes นาที / ก่อนตลาดพัก)
+   datetime deadline;     // เวลาตัดจบ (ถือครบ InpExitMinutes นาที / ก่อนตลาดพัก | ไม้ขยายเวลา: ก่อนตลาดพัก / FAR_TIME)
    int    fails;          // ตัดจบไม่สำเร็จกี่ครั้ง (ลดข้อความซ้ำ)
    long   next_try;
    long   pid;            // POSITION_IDENTIFIER (หาดีลปิดในประวัติ)
@@ -259,15 +263,19 @@ struct PosMon {
    int    hunt;           // เลขชุดล่า (ของระบบ) ที่ไม้นี้สังกัด (0 = ไม่รู้ เช่นไม้ที่ค้างจากก่อนรีสตาร์ท)
    double open;           // ราคาเข้า
    long   gone_msc;       // เห็นว่าไม้ปิดแล้วตอนไหน (0 = ยังถือ) — รอดีลปิดในประวัติไม่เกิน 30 วิ
-   int    ext;            // ขยายเวลาตัดจบมาแล้วกี่ครั้ง (v18.66)
-   double chk;            // กำไรตอนตรวจครั้งล่าสุด (ราคา) — ครั้งถัดไปต้องมากกว่านี้
+   int    ext;            // 1 = เป็นไม้ขยายเวลาแล้ว (v18.67)
+   double chk;            // กำไรตอนเริ่มขยายเวลา (ราคา)
    double shield;         // SL โล่ที่ต้องเป็น (0 = ยังไม่มีโล่)
+   double sh0;            // โล่แรก (ราคา) — โล่ = โล่แรก + แท่งที่ปิดแล้ว × InpExtShieldBarStep_Pts
+   datetime sbar;         // แท่ง (TF ของ Z) ที่สร้างโล่
+   bool   zarm;           // Z (ทิศกำไร) เลย InpExtExitZ แล้ว → กลับมา ≤ = ตัดจบ
+   bool   zx;             // ตัดสินแล้วว่าตัดจบเพราะ Z
    long   sl_try;         // ย้าย SL โล่ครั้งถัดไปได้ตอนไหน (ms)
    bool   brk;            // เวลาตัดจบถูกตลาดพักตัดก่อน → ตัดจบโดยไม่ตรวจกำไร
-   bool   fin;            // ตัดสินแล้วว่าตัดจบ (ส่งปิดไม่สำเร็จ → ลองปิดซ้ำ ไม่ตรวจขยายใหม่)
+   bool   fin;            // ตัดสินแล้วว่าตัดจบ (ส่งปิดไม่สำเร็จ → ลองปิดซ้ำ)
 };
 PosMon    g_pm[];
-bool      g_ext_pause    = false;   // งดล่าอยู่ (มีไม้ที่ขยายเวลาตัดจบ) — v18.66
+bool      g_ext_pause    = false;   // งดล่าอยู่ (มีไม้ขยายเวลา)
 
 // --- Session ---
 WeekBlock g_blocks[];
@@ -798,24 +806,28 @@ bool NearBreak(datetime t) {
    return t >= c - (datetime)InpExitBeforeBreak_Sec;
 }
 
-// เวลาตัดจบของไม้ที่เข้าตอน t_in (ขยายมาแล้ว ext ครั้ง): ถือครบ InpExitMinutes + ext × InpExtMinutes นาที
-//   หรือ InpExitBeforeBreak_Sec ก่อนตลาดพัก ถ้ามาก่อน (brk = true → ถึงเวลาแล้วตัดจบโดยไม่ตรวจขยาย)
-datetime ExitDeadlineExt(datetime t_in, int ext, bool &brk) {
-   datetime d  = t_in + (datetime)((long)(InpExitMinutes + ext * InpExtMinutes) * 60);
+// เวลาตัดจบของไม้ที่เข้าตอน t_in: ถือครบ InpExitMinutes นาที (ไม้ขยายเวลา ext = ไม่มี)
+//   หรือ InpExitBeforeBreak_Sec ก่อนตลาดพัก ถ้ามาก่อน (brk = true)
+datetime ExitDeadline(datetime t_in, bool ext, bool &brk) {
+   datetime d  = ext ? FAR_TIME : t_in + (datetime)((long)InpExitMinutes * 60);
    datetime be = BreakCloseAt(t_in);
    brk = false;
    if(be > 0 && be - (datetime)InpExitBeforeBreak_Sec < d) { d = be - (datetime)InpExitBeforeBreak_Sec; brk = true; }
    return d;
 }
 
-// ขยายเวลาตัดจบ (v18.66): เปิดใช้ไหม / ผ่านเกณฑ์ไหม (ครั้งแรก: กำไร > InpExtMinProfit_Pts, ครั้งถัดไป: กำไร > กำไรตอนตรวจครั้งก่อน) / ราคาโล่
-bool ExtEnabled() { return InpExtMax > 0 && InpExtMinProfit_Pts > 0.0 && InpExtMinutes > 0; }
-bool ExtPass(int ext, double chk, double prof) {
-   if(!ExtEnabled() || ext >= InpExtMax) return false;
-   double need = (ext == 0) ? PtsToPrice(InpExtMinProfit_Pts) : chk;
-   return prof - need > _Point * 0.5;   // ต้องมากกว่า (เท่ากัน = ไม่ผ่าน)
+// ไม้ขยายเวลา (v18.67): เปิดใช้ไหม / ผ่านเกณฑ์ไหม (กำไร > InpExtMinProfit_Pts) / โล่แรก / โล่ตามแท่งที่ปิด / ข้อความเวลาตัดจบ
+bool ExtEnabled() { return InpExtMinProfit_Pts > 0.0; }
+bool ExtPass(double prof) { return ExtEnabled() && prof - PtsToPrice(InpExtMinProfit_Pts) > _Point * 0.5; }
+double ExtShieldPx(double open, int dir) { return ND(open + dir * PtsToPrice(InpExtShieldStep_Pts)); }
+// โล่ ณ เวลา t: โล่แรก + จำนวนแท่ง (TF ของ Z) ที่ปิดแล้วนับจากแท่งที่สร้างโล่ × InpExtShieldBarStep_Pts
+double ExtShieldAt(double sh0, int dir, datetime sbar, datetime t) {
+   long tf = PeriodSeconds(InpZ_Timeframe);
+   if(tf <= 0 || InpExtShieldBarStep_Pts <= 0.0 || t <= sbar) return sh0;
+   long nb = ((long)BarStartOf(t) - (long)sbar) / tf;
+   return (nb > 0) ? ND(sh0 + dir * PtsToPrice((double)nb * InpExtShieldBarStep_Pts)) : sh0;
 }
-double ExtShieldPx(double open, int dir, int ext) { return ND(open + dir * PtsToPrice(ext * InpExtShieldStep_Pts)); }
+string DeadlineTxt(datetime d, int flags) { return (d >= FAR_TIME) ? "ไม่มี" : TimeToString(d, flags); }
 
 int GetTimeState(datetime now) {
    if(!g_session_ok || g_always_open) return TS_OPEN;
@@ -917,11 +929,11 @@ bool ExtPausedLive() {
 
 void HuntLiveSync(datetime now, int ts, long now_msc, double bid, double ask) {
    if(!g_z_valid) return;
-   bool pause = ExtPausedLive();   // v18.66: มีไม้ที่ขยายเวลา → จบทุกชุด + ไม่วาง Stop (ใบที่รอถูกลบในลูปด้านล่าง)
+   bool pause = ExtPausedLive();   // มีไม้ขยายเวลา → จบทุกชุด + ไม่วาง Stop (ใบที่รอถูกลบในลูปด้านล่าง)
    if(pause != g_ext_pause) {
       g_ext_pause   = pause;
-      g_last_status = pause ? "⏸️ งดล่า: มีไม้ที่ขยายเวลาตัดจบ → ลบ Stop ที่รอ + จบชุดล่าทุกชุด จนกว่าไม้นั้นปิด"
-                            : "▶️ ไม้ที่ขยายเวลาปิดแล้ว → กลับมาล่าตามปกติ (เริ่มชุดใหม่เมื่อ Z ถึงเกณฑ์)";
+      g_last_status = pause ? "⏸️ งดล่า: มีไม้ขยายเวลา → ลบ Stop ที่รอ + จบชุดล่าทุกชุด จนกว่าไม้นั้นปิด"
+                            : "▶️ ไม้ขยายเวลาปิดแล้ว → กลับมาล่าตามปกติ (เริ่มชุดใหม่เมื่อ Z ถึงเกณฑ์)";
       Print(g_last_status);
    }
    for(int h = 0; h < 4; h++) {
@@ -1039,18 +1051,23 @@ int PosMonGet(ulong tk, long pid, long open_msc, long now_msc, double prof, int 
    g_pm[n].ext      = 0;
    g_pm[n].chk      = 0.0;
    g_pm[n].shield   = 0.0;
+   g_pm[n].sh0      = 0.0;
+   g_pm[n].sbar     = 0;
+   g_pm[n].zarm     = false;
+   g_pm[n].zx       = false;
    g_pm[n].sl_try   = 0;
    g_pm[n].fin      = false;
-   if(ExtEnabled() && InpExtShieldStep_Pts > 0.0 && sl > 0.0 && dir * (sl - open_px) >= PtsToPrice(InpExtShieldStep_Pts) * 0.5) {   // รีสตาร์ท: SL ฝั่งกำไร = ขยายมาแล้ว
-      int e = (int)MathRound(dir * (sl - open_px) / PtsToPrice(InpExtShieldStep_Pts));
-      g_pm[n].ext    = MathMax(1, MathMin(InpExtMax, e));
-      g_pm[n].chk    = PtsToPrice(InpExtMinProfit_Pts);
+   if(ExtEnabled() && InpExtShieldStep_Pts > 0.0 && sl > 0.0 && dir * (sl - open_px) >= PtsToPrice(InpExtShieldStep_Pts) * 0.5) {   // รีสตาร์ท: SL ฝั่งกำไร = ไม้ขยายเวลา
+      g_pm[n].ext    = 1;
+      g_pm[n].chk    = prof;
       g_pm[n].shield = sl;
-      PrintFormat("♻️ ไม้ #%I64u SL อยู่ฝั่งกำไร %+.0f จุด → ถือว่าขยายเวลาตัดจบมาแล้ว %d ครั้ง (ฐานกำไรตรวจครั้งก่อน = %.0f จุด)",
-                  tk, PriceToPts(dir * (sl - open_px)), g_pm[n].ext, InpExtMinProfit_Pts);
+      g_pm[n].sh0    = sl;
+      g_pm[n].sbar   = BarStartOf((datetime)(now_msc / 1000));
+      PrintFormat("♻️ ไม้ #%I64u SL อยู่ฝั่งกำไร %+.0f จุด → ถือเป็นไม้ขยายเวลา (โล่ = SL เดิม, ดึงโล่ +%.0f เมื่อแท่งนี้ปิด, ตัดจบเมื่อ Z กลับ %.1f)",
+                  tk, PriceToPts(dir * (sl - open_px)), InpExtShieldBarStep_Pts, InpExtExitZ);
    }
    bool brk = false;
-   g_pm[n].deadline = ExitDeadlineExt((datetime)(open_msc / 1000), g_pm[n].ext, brk);
+   g_pm[n].deadline = ExitDeadline((datetime)(open_msc / 1000), g_pm[n].ext > 0, brk);
    g_pm[n].brk      = brk;
    g_pm[n].fails    = 0;
    g_pm[n].next_try = 0;
@@ -1125,8 +1142,8 @@ long NowMsc() {
 }
 
 
-// ทุกไม้ (ทุก tick + 200 ms): จดกำไรสูงสุด + ตัดจบเมื่อถึงเวลา (ถือครบ InpExitMinutes นาที / ก่อนตลาดพัก)
-// โล่ของไม้ที่ขยายเวลา: SL ยังไม่ถึงโล่ → ย้าย (ไม่สำเร็จ ลองใหม่ทุก 1 วิ) | ราคาย้อนถึงโล่ / ชิดเกินจะวาง SL → ปิดไม้ทันที
+// ทุกไม้ (ทุก tick + 200 ms): จดกำไรสูงสุด + ไม้ขยายเวลา (กำไร > InpExtMinProfit_Pts) + ตัดจบเมื่อถึงเวลา (ถือครบ InpExitMinutes นาที / ก่อนตลาดพัก) / Z กลับ
+// โล่ของไม้ขยายเวลา: SL ยังไม่ถึงโล่ → ย้าย (ไม่สำเร็จ ลองใหม่ทุก 1 วิ) | ราคาย้อนถึงโล่ / ชิดเกินจะวาง SL (รวมโล่ที่ดึงตามแท่งเลยราคา) → ปิดไม้ทันที
 //   ต้องเลือกโพซิชัน (PositionSelectByTicket) ก่อนเรียก
 void ExtShieldSync(int k, ulong ticket, int dir, double bid, double ask, long now_msc) {
    double want = g_pm[k].shield;
@@ -1158,6 +1175,7 @@ void ManagePositions(long now_msc) {
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    if(bid <= 0.0 || ask <= 0.0) return;
    PosMonPrune(now_msc);
+   datetime now = (datetime)(now_msc / 1000);
    for(int i = PositionsTotal() - 1; i >= 0; i--) {
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0 || !IsOurPosition()) continue;
@@ -1167,41 +1185,51 @@ void ManagePositions(long now_msc) {
       int    k    = PosMonGet(ticket, PositionGetInteger(POSITION_IDENTIFIER), PositionGetInteger(POSITION_TIME_MSC), now_msc, prof, dir, open,
                              MagicSys(PositionGetInteger(POSITION_MAGIC)), PositionGetDouble(POSITION_SL));
       if(prof > g_pm[k].mfe) { g_pm[k].mfe = prof; g_pm[k].mfe_msc = now_msc; }
-      if(g_pm[k].ext > 0 && !g_pm[k].fin && now_msc >= g_pm[k].sl_try && PositionSelectByTicket(ticket)) ExtShieldSync(k, ticket, dir, bid, ask, now_msc);
-      if(now_msc < (long)g_pm[k].deadline * 1000 || now_msc < g_pm[k].next_try || !PositionSelectByTicket(ticket)) continue;
-      if(!g_pm[k].fin && !g_pm[k].brk && ExtPass(g_pm[k].ext, g_pm[k].chk, prof)) {   // v18.66: กำไรผ่านเกณฑ์ → โล่ + ขยายเวลา
-         double prev = g_pm[k].chk;
-         int    e    = ++g_pm[k].ext;
-         bool   brk  = false;
+      int    y  = g_pm[k].sys;
+      double fz = dir * ((y % 2 == 0) ? g_z_reg : g_z_sma);   // Z ของระบบในทิศกำไร
+      if(g_pm[k].ext == 0 && !g_pm[k].fin && ExtPass(prof)) {   // v18.70: กำไรผ่านเกณฑ์ (ทันที) → ไม้ขยายเวลา: โล่ + ยกเลิกเวลาตัดจบ
+         bool brk = false;
+         g_pm[k].ext      = 1;
          g_pm[k].chk      = prof;
-         g_pm[k].deadline = ExitDeadlineExt((datetime)(g_pm[k].open_msc / 1000), e, brk);
+         g_pm[k].sh0      = ExtShieldPx(open, dir);
+         g_pm[k].shield   = g_pm[k].sh0;
+         g_pm[k].sbar     = BarStartOf(now);
+         g_pm[k].zarm     = g_z_valid && fz > InpExtExitZ;
+         g_pm[k].deadline = ExitDeadline((datetime)(g_pm[k].open_msc / 1000), true, brk);
          g_pm[k].brk      = brk;
-         g_pm[k].shield   = ExtShieldPx(open, dir, e);
          g_pm[k].sl_try   = 0;
-         g_last_status = StringFormat("🛡️ [%s] ขยายเวลาครั้งที่ %d/%d #%I64u กำไร %+.0f จุด (> %s) → โล่ %+.0f จุด (SL %s) | ตัดจบใหม่ %s%s",
-                                      SysTxt(g_pm[k].sys), e, InpExtMax, ticket, PriceToPts(prof),
-                                      (e == 1 ? StringFormat("%.0f", InpExtMinProfit_Pts) : StringFormat("ครั้งก่อน %+.0f", PriceToPts(prev))),
-                                      e * InpExtShieldStep_Pts, DoubleToString(g_pm[k].shield, _Digits), TimeToString(g_pm[k].deadline, TIME_MINUTES|TIME_SECONDS),
+         g_last_status = StringFormat("🛡️ [%s] ไม้ขยายเวลา #%I64u กำไร %+.0f จุด (> %.0f) → โล่ %+.0f จุด (SL %s) ดึง +%.0f ทุกแท่งปิด | ตัดจบเมื่อ %s กลับ %.1f%s%s",
+                                      SysTxt(y), ticket, PriceToPts(prof), InpExtMinProfit_Pts, InpExtShieldStep_Pts, DoubleToString(g_pm[k].shield, _Digits),
+                                      InpExtShieldBarStep_Pts, SysZTxt(y), InpExtExitZ, (brk ? " / ก่อนตลาดพัก " + TimeToString(g_pm[k].deadline, TIME_MINUTES) : ""),
                                       (InpExtPauseHunt ? " | ⏸️ งดล่าจนกว่าไม้นี้ปิด" : ""));
          Print(g_last_status);
-         if(PositionSelectByTicket(ticket)) ExtShieldSync(k, ticket, dir, bid, ask, now_msc);
-         continue;
       }
+      if(g_pm[k].ext > 0 && !g_pm[k].fin) {
+         double sh = ExtShieldAt(g_pm[k].sh0, dir, g_pm[k].sbar, now);   // ดึงโล่ตามแท่งที่ปิด
+         if(dir * (sh - g_pm[k].shield) > _Point * 0.5) { g_pm[k].shield = sh; g_pm[k].sl_try = 0; }
+         if(now_msc >= g_pm[k].sl_try && PositionSelectByTicket(ticket)) ExtShieldSync(k, ticket, dir, bid, ask, now_msc);
+         if(!g_pm[k].fin && !g_pm[k].zx && g_z_valid) {   // Z ทิศกำไรต้องเลย InpExtExitZ ก่อน แล้วกลับมา ≤ = ตัดจบ
+            if(!g_pm[k].zarm) { if(fz > InpExtExitZ) g_pm[k].zarm = true; }
+            else if(fz <= InpExtExitZ) { g_pm[k].zx = true; g_pm[k].deadline = now; }
+         }
+      }
+      if(g_pm[k].fin && g_pm[k].ext > 0 && !g_pm[k].zx && now_msc < (long)g_pm[k].deadline * 1000) continue;   // ปิดด้วยโล่อยู่ (ลองซ้ำใน ExtShieldSync)
+      if(now_msc < (long)g_pm[k].deadline * 1000 || now_msc < g_pm[k].next_try || !PositionSelectByTicket(ticket)) continue;
       g_pm[k].fin = true;
       string cm = PositionGetString(POSITION_COMMENT);
-      string xs = (g_pm[k].ext > 0) ? StringFormat(" | ขยายแล้ว %d ครั้ง (กำไรตรวจครั้งก่อน %+.0f)", g_pm[k].ext, PriceToPts(g_pm[k].chk)) : "";
+      string why = g_pm[k].zx ? StringFormat("%s กลับ %.1f", SysZTxt(y), InpExtExitZ) : g_pm[k].brk ? "ก่อนตลาดพัก" : "ครบเวลา";
+      string xs  = (g_pm[k].ext > 0) ? StringFormat(" | ไม้ขยายเวลา (กำไรตอนเริ่ม %+.0f, โล่ %+.0f)", PriceToPts(g_pm[k].chk), PriceToPts(dir * (g_pm[k].shield - open))) : "";
       trade.SetExpertMagicNumber((ulong)PositionGetInteger(POSITION_MAGIC));   // ดีลปิดใช้ Magic ของระบบเดียวกับไม้
       if(trade.PositionClose(ticket)) {
-         g_last_status = StringFormat("⏱️ [%s] ตัดจบ (ครบเวลา) #%I64u (%s) เข้า %s → ครบเวลา %s | กำไร %+.0f จุด (สูงสุด %+.0f)%s", SysTxt(g_pm[k].sys), ticket, cm,
-                                      TimeToString((datetime)(g_pm[k].open_msc / 1000), TIME_MINUTES|TIME_SECONDS), TimeToString(g_pm[k].deadline, TIME_MINUTES|TIME_SECONDS),
-                                      PriceToPts(prof), PriceToPts(g_pm[k].mfe), xs);
+         g_last_status = StringFormat("⏱️ [%s] ตัดจบ (%s) #%I64u (%s) เข้า %s | กำไร %+.0f จุด (สูงสุด %+.0f)%s", SysTxt(y), why, ticket, cm,
+                                      TimeToString((datetime)(g_pm[k].open_msc / 1000), TIME_MINUTES|TIME_SECONDS), PriceToPts(prof), PriceToPts(g_pm[k].mfe), xs);
          Print(g_last_status);
          g_pm[k].next_try = now_msc + 1000;
       } else {
          g_pm[k].fails++;
          g_pm[k].next_try = now_msc + 1000;
          if(g_pm[k].fails % 30 == 1)
-            PrintFormat("⚠️ ตัดจบ (ครบเวลา) #%I64u ไม่สำเร็จ: %u %s (ลองใหม่ทุก 1 วิ, ครั้งที่ %d)", ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription(), g_pm[k].fails);
+            PrintFormat("⚠️ ตัดจบ (%s) #%I64u ไม่สำเร็จ: %u %s (ลองใหม่ทุก 1 วิ, ครั้งที่ %d)", why, ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription(), g_pm[k].fails);
       }
    }
 }
@@ -1372,9 +1400,10 @@ void DrawHunt() {
 //====================================================================
 #define RX_OPEN   0   // ถูกเกี่ยวแล้ว ถืออยู่
 #define RX_SL     1   // ชน SL
-#define RX_TIME   2   // ตัดจบตามเวลา (ถือครบ InpExitMinutes นาที (+ ที่ขยาย) / ก่อนตลาดพัก)
-#define RX_SHIELD 3   // ชนโล่ (SL ฝั่งกำไรหลังขยายเวลาตัดจบ, v18.66)
+#define RX_TIME   2   // ตัดจบตามเวลา (ถือครบ InpExitMinutes นาที / ก่อนตลาดพัก)
+#define RX_SHIELD 3   // ชนโล่ (ไม้ขยายเวลา: SL ฝั่งกำไร / โล่ที่ดึงตามแท่งเลยราคา)
 #define RX_WEEK   4   // บังคับปิดก่อนตลาดปิดสัปดาห์
+#define RX_ZEXIT  5   // ไม้ขยายเวลา: Z ของระบบ (ทิศกำไร) กลับมา ≤ InpExtExitZ (v18.67)
 
 struct RTrade {
    int      side;          // 0 = SELL (ยอดเขา) / 1 = BUY (ก้นเหว)
@@ -1386,9 +1415,12 @@ struct RTrade {
    int      dir;
    double   lot;
    double   p_in, sl, sl0;
-   datetime deadline;       // เวลาตัดจบ (รวมที่ขยาย)
-   int      ext;            // ขยายเวลาตัดจบมาแล้วกี่ครั้ง (v18.66)
-   double   chk;            // กำไรตอนตรวจครั้งล่าสุด (ราคา)
+   datetime deadline;       // เวลาตัดจบ (ไม้ขยายเวลา: ก่อนตลาดพัก / FAR_TIME)
+   int      ext;            // 1 = ไม้ขยายเวลา (v18.67)
+   double   chk;            // กำไรตอนเริ่มขยายเวลา (ราคา)
+   double   sh0;            // โล่แรก (ราคา)
+   datetime sbar;           // แท่งที่สร้างโล่
+   bool     zarm;           // Z (ทิศกำไร) เลย InpExtExitZ แล้ว
    bool     brk;            // เวลาตัดจบถูกตลาดพักตัดก่อน
    double   zr_in, zs_in;   // Z ตอนถูกเกี่ยว
    int      sys;            // ระบบ (0 = REG / 1 = SMA)
@@ -1522,7 +1554,7 @@ double ProfitAvgPts(int i) {
 }
 
 
-bool RDone(int r) { return (r == RX_SL || r == RX_TIME || r == RX_WEEK || r == RX_SHIELD); }
+bool RDone(int r) { return (r == RX_SL || r == RX_TIME || r == RX_WEEK || r == RX_SHIELD || r == RX_ZEXIT); }
 
 // ปิดไม้จำลอง (index ใน g_rt)
 void ReplayClose(int i, long msc_out, double price, int reason) {
@@ -1552,7 +1584,8 @@ void ReplayOpen(int h, long msc, double price) {
    g_rt[i].p_order = g_rh[h].op; g_rt[i].peak = g_rh[h].e; g_rt[i].msc_in = msc; g_rt[i].dir = dir; g_rt[i].lot = NormalizeLot(InpLot);
    g_rt[i].p_in = price; g_rt[i].sl = g_rh[h].osl; g_rt[i].sl0 = g_rh[h].osl;
    bool brk0 = false;
-   g_rt[i].deadline = ExitDeadlineExt((datetime)(msc / 1000), 0, brk0); g_rt[i].brk = brk0; g_rt[i].ext = 0; g_rt[i].chk = 0.0;
+   g_rt[i].deadline = ExitDeadline((datetime)(msc / 1000), false, brk0); g_rt[i].brk = brk0; g_rt[i].ext = 0; g_rt[i].chk = 0.0;
+   g_rt[i].sh0 = 0.0; g_rt[i].sbar = 0; g_rt[i].zarm = false;
    g_rt[i].zr_in = g_rp_zr; g_rt[i].zs_in = g_rp_zs;
    g_rt[i].sys = g_rh[h].sys; g_rt[i].rung_z = RungZ(g_rh[h].rung); g_rt[i].rung_px = g_rh[h].rpx; g_rt[i].sl_rung_px = g_rh[h].npx; g_rt[i].loss_n = g_rh[h].losses;
    g_rt[i].capped = (MathAbs(g_rh[h].osl - ND(HuntSLRaw(g_rh[h], side))) > _Point * 0.5); g_rt[i].bar_rng = (g_rp_bhi > 0.0 && g_rp_blo > 0.0) ? g_rp_bhi - g_rp_blo : 0.0;
@@ -1573,47 +1606,48 @@ void ReplayPruneOpen() {
    if(w != n) ArrayResize(g_ropen, w);
 }
 
-// เหตุการณ์ตามเวลาระหว่าง tick ก่อนหน้า → tick นี้ (ราคาของ tick ก่อนหน้า): ตัดจบตามเวลา / บังคับปิดสุดสัปดาห์
+// เหตุการณ์ตามเวลาระหว่าง tick ก่อนหน้า → tick นี้ (ราคาของ tick ก่อนหน้า): ตัดจบตามเวลา / ก่อนตลาดพัก / บังคับปิดสุดสัปดาห์
 void ReplayTimeEvents(long msc) {
    if(!g_rp_have) return;
    for(int k = 0; k < ArraySize(g_ropen); k++) {
-      int i = g_ropen[k];
-      while(true) {
-         long wk = (g_rt[i].force_close > 0) ? (long)g_rt[i].force_close * 1000 : LONG_MAX;
-         long dl = (long)g_rt[i].deadline * 1000;
-         long at = (dl < wk) ? dl : wk;
-         if(at > msc) break;
-         if(at < g_rt[i].msc_in) at = g_rt[i].msc_in;
-         if(dl < wk && !g_rt[i].brk) {   // v18.66: ถึงเวลาตัดจบ → กำไรผ่านเกณฑ์ = โล่ + ขยายเวลา
-            int    d   = g_rt[i].dir;
-            double fav = (d == -1) ? (g_rt[i].p_in - g_rp_ask) : (g_rp_bid - g_rt[i].p_in);
-            if(ExtPass(g_rt[i].ext, g_rt[i].chk, fav)) {
-               int  e   = ++g_rt[i].ext;
-               bool brk = false;
-               g_rt[i].chk      = fav;
-               g_rt[i].deadline = ExitDeadlineExt((datetime)(g_rt[i].msc_in / 1000), e, brk);
-               g_rt[i].brk      = brk;
-               double shp = ExtShieldPx(g_rt[i].p_in, d, e);
-               if(d * (shp - g_rt[i].sl) > 0.0) g_rt[i].sl = shp;
-               g_lbl_ver++;
-               continue;
-            }
-         }
-         ReplayClose(i, at, (g_rt[i].dir == -1) ? g_rp_ask : g_rp_bid, (dl < wk) ? RX_TIME : RX_WEEK);
-         break;
-      }
+      int  i  = g_ropen[k];
+      long wk = (g_rt[i].force_close > 0) ? (long)g_rt[i].force_close * 1000 : LONG_MAX;
+      long dl = (long)g_rt[i].deadline * 1000;
+      long at = (dl < wk) ? dl : wk;
+      if(at > msc) continue;
+      if(at < g_rt[i].msc_in) at = g_rt[i].msc_in;
+      ReplayClose(i, at, (g_rt[i].dir == -1) ? g_rp_ask : g_rp_bid, (dl < wk) ? RX_TIME : RX_WEEK);
    }
    ReplayPruneOpen();
 }
 
-// ไม้ที่ถือด้วยราคา tick: SL → กำไรสูงสุด / ต่ำสุด / เฉลี่ย (ตัดจบตามเวลาอยู่ใน ReplayTimeEvents)
-void ReplayManageTick(long msc, double bid, double ask) {
+// ไม้ที่ถือด้วยราคา tick: ดึงโล่ตามแท่ง → SL / โล่ → ไม้ขยายเวลา (กำไร > เกณฑ์) → Z กลับ → กำไรสูงสุด / ต่ำสุด / เฉลี่ย (ตัดจบตามเวลาอยู่ใน ReplayTimeEvents)
+void ReplayManageTick(long msc, double bid, double ask, bool zok) {
+   datetime t = (datetime)(msc / 1000);
    for(int k = 0; k < ArraySize(g_ropen); k++) {
       int    i   = g_ropen[k];
       int    d   = g_rt[i].dir;
       double fav = (d == -1) ? (g_rt[i].p_in - ask) : (bid - g_rt[i].p_in);
       double px  = (d == -1) ? ask : bid;
+      if(g_rt[i].ext > 0) {   // ดึงโล่ตามแท่งที่ปิด (เลยราคา = ชนโล่ทันที)
+         double sh = ExtShieldAt(g_rt[i].sh0, d, g_rt[i].sbar, t);
+         if(d * (sh - g_rt[i].sl) > 0.0) { g_rt[i].sl = sh; g_lbl_ver++; }
+      }
       if(d == -1 ? (ask >= g_rt[i].sl) : (bid <= g_rt[i].sl)) { ProfitAvgAdd(i, msc, fav); ReplayClose(i, msc, px, (g_rt[i].ext > 0) ? RX_SHIELD : RX_SL); continue; }
+      double fz = d * ((g_rt[i].sys % 2 == 0) ? g_rp_zr : g_rp_zs);   // Z ของระบบในทิศกำไร
+      if(g_rt[i].ext == 0 && ExtPass(fav)) {   // v18.70: ไม้ขยายเวลา (ทันที) → โล่ + ยกเลิกเวลาตัดจบ
+         bool brk = false;
+         g_rt[i].ext = 1; g_rt[i].chk = fav;
+         g_rt[i].sh0 = ExtShieldPx(g_rt[i].p_in, d); g_rt[i].sbar = BarStartOf(t);
+         if(d * (g_rt[i].sh0 - g_rt[i].sl) > 0.0) g_rt[i].sl = g_rt[i].sh0;
+         g_rt[i].zarm = zok && fz > InpExtExitZ;
+         g_rt[i].deadline = ExitDeadline((datetime)(g_rt[i].msc_in / 1000), true, brk); g_rt[i].brk = brk;
+         g_lbl_ver++;
+      }
+      else if(g_rt[i].ext > 0 && zok) {   // Z ทิศกำไรต้องเลย InpExtExitZ ก่อน แล้วกลับมา ≤ = ตัดจบ
+         if(!g_rt[i].zarm) { if(fz > InpExtExitZ) g_rt[i].zarm = true; }
+         else if(fz <= InpExtExitZ) { ProfitAvgAdd(i, msc, fav); ReplayClose(i, msc, px, RX_ZEXIT); continue; }
+      }
       if(fav > g_rt[i].mfe) { g_rt[i].mfe = fav; g_rt[i].mfe_msc = msc; }
       if(fav < g_rt[i].mae) g_rt[i].mae = fav;
       ProfitAvgAdd(i, msc, fav);
@@ -1621,7 +1655,7 @@ void ReplayManageTick(long msc, double bid, double ask) {
    ReplayPruneOpen();
 }
 
-// มีไม้จำลองที่ขยายเวลาตัดจบอยู่ไหม (→ งดล่า)
+// มีไม้จำลองที่เป็นไม้ขยายเวลาอยู่ไหม (→ งดล่า)
 bool ReplayExtOpen() {
    if(!InpExtPauseHunt) return false;
    for(int k = 0; k < ArraySize(g_ropen); k++) if(g_rt[g_ropen[k]].ext > 0) return true;
@@ -1641,12 +1675,12 @@ void ReplayTick(const MqlTick &tk) {
    if(zok) { g_rp_zr = zr; g_rp_zs = zs; }
    if(bid > g_rp_bhi) g_rp_bhi = bid;
    if(g_rp_blo <= 0.0 || bid < g_rp_blo) g_rp_blo = bid;
-   if(ArraySize(g_ropen) > 0) ReplayManageTick(msc, bid, ask);   // C) ไม้ที่ถือ
+   if(ArraySize(g_ropen) > 0) ReplayManageTick(msc, bid, ask, zok);   // C) ไม้ที่ถือ
    // D) Stop จำลอง: ถูกเกี่ยวด้วยใบที่วางไว้ก่อน tick นี้ → อัปเดตขั้น / ยอด → ลบ / วาง / ขยับ (กติกาเดียวกับ EA จริง)
    bool   allowed = (GetTimeStateAt(t) == TS_OPEN) && !NearBreak(t) && !SpreadBlocked(g_rp_spread_blk, bid, ask) && !NearBarEnd(t);
    bool   bar_ok  = BarRangeOK(g_rp_bhi, g_rp_blo);
    double stops   = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
-   bool   pause   = ReplayExtOpen();   // v18.66: มีไม้ที่ขยายเวลา → ลบ Stop + จบชุดล่าทุกชุด
+   bool   pause   = ReplayExtOpen();   // มีไม้ขยายเวลา → ลบ Stop + จบชุดล่าทุกชุด
    for(int h = 0; h < 4; h++) {   // 2 ระบบ × 2 ฝั่ง ทำงานอิสระ
       int s = h % 2;
       if(!SysOn(h / 2)) continue;
@@ -1674,13 +1708,14 @@ string ReplayReasonName(int r) {
       case RX_TIME:  return "ครบเวลา";
       case RX_WEEK:  return "ปิดสัปดาห์";
       case RX_SHIELD: return "โล่";
+      case RX_ZEXIT: return StringFormat("Z %.1f", InpExtExitZ);
    }
    return "ถืออยู่";
 }
 
-// ชื่อเหตุออกของไม้ i (ตัดจบหลังขยายเวลา n ครั้ง = "ครบเวลา+n")
+// ชื่อเหตุออกของไม้ i (ตัดจบเพราะตลาดพักมาก่อน = "ก่อนตลาดพัก")
 string ReplayExitName(int i) {
-   if(g_rt[i].reason == RX_TIME && g_rt[i].ext > 0) return "ครบเวลา+" + IntegerToString(g_rt[i].ext);
+   if(g_rt[i].reason == RX_TIME && g_rt[i].brk) return "ก่อนตลาดพัก";
    return ReplayReasonName(g_rt[i].reason);
 }
 
@@ -1690,6 +1725,7 @@ string ReplayReasonCode(int r) {
       case RX_TIME:  return "TIMEOUT";
       case RX_WEEK:  return "WEEKCLOSE";
       case RX_SHIELD: return "SHIELD";
+      case RX_ZEXIT: return "ZEXIT";
    }
    return "OPEN";
 }
@@ -1727,13 +1763,13 @@ void DrawReplayTrade(int i, bool show_text, int cnt, int nopen, double usd_bar) 
    string tip = StringFormat("จำลอง %s %s STOP %.2f lot @ %s → ได้ %s (%s, %s ของแท่ง) | ยอด %s | SL %s | ตัดจบ %s | Z ตอนเกี่ยว R %+.2f / S %+.2f",
                              tag, (is_sell ? "SELL" : "BUY"), g_rt[i].lot, DoubleToString(g_rt[i].p_order, _Digits), DoubleToString(g_rt[i].p_in, _Digits),
                              TimeToString(t_in, TIME_DATE|TIME_SECONDS), BarMinText(t_in), DoubleToString(g_rt[i].peak, _Digits), DoubleToString(g_rt[i].sl0, _Digits),
-                             TimeToString(g_rt[i].deadline, TIME_MINUTES|TIME_SECONDS), g_rt[i].zr_in, g_rt[i].zs_in);
+                             DeadlineTxt(g_rt[i].deadline, TIME_MINUTES|TIME_SECONDS), g_rt[i].zr_in, g_rt[i].zs_in);
    tip += StringFormat(" | ขั้น Z %.1f%s (%s) แตะที่ %s → SL ที่ขั้นถัดไป %s | ไม้เสียของชุดก่อนไม้นี้ %d | แท่งกว้าง %.0f", g_rt[i].rung_z,
                        (g_rt[i].capped ? StringFormat(" ⚠️ SL ติดเพดาน %.0f", InpMaxRisk_Pts) : ""), SysZTxt(sy),
                        DoubleToString(g_rt[i].rung_px, _Digits), DoubleToString(g_rt[i].sl_rung_px, _Digits), g_rt[i].loss_n, PriceToPts(g_rt[i].bar_rng));
    if(g_rt[i].ext > 0)
-      tip += StringFormat(" | ขยายเวลา %d ครั้ง (กำไรตอนตรวจล่าสุด %+.0f, โล่ %+.0f → SL %s)", g_rt[i].ext, PriceToPts(g_rt[i].chk),
-                          g_rt[i].ext * InpExtShieldStep_Pts, DoubleToString(g_rt[i].sl, _Digits));
+      tip += StringFormat(" | ไม้ขยายเวลา (กำไรตอนเริ่ม %+.0f) → โล่ล่าสุด %+.0f จุด (SL %s) | ออกเมื่อ %s กลับ %.1f", PriceToPts(g_rt[i].chk),
+                          PriceToPts(g_rt[i].dir * (g_rt[i].sl - g_rt[i].p_in)), DoubleToString(g_rt[i].sl, _Digits), SysZTxt(sy), InpExtExitZ);
    if(!open)
       tip += StringFormat("\nออก %s @ %s (%s) | %+.0f จุด | $%+.2f | ถือ %s | กำไรต่ำสุด %+.0f / สูงสุด %+.0f / เฉลี่ย %+.0f",
                           ReplayExitName(i), DoubleToString(g_rt[i].p_out, _Digits), TimeToString((datetime)(g_rt[i].msc_out / 1000), TIME_DATE|TIME_SECONDS),
@@ -1789,7 +1825,7 @@ void ReplayDraw() {
 
 // สถิติของระบบ y (0 = REG / 1 = SMA) | y < 0 = รวมทั้งสองระบบ (บรรทัดเดียว)
 string ReplayStatsFor(int y) {
-   int    n = 0, w = 0, c_sl = 0, c_tm = 0, c_wk = 0, c_sh = 0, tm_w = 0, streak = 0, max_streak = 0, op = 0, sn0 = 0, sn1 = 0;
+   int    n = 0, w = 0, c_sl = 0, c_tm = 0, c_wk = 0, c_sh = 0, c_zx = 0, tm_w = 0, streak = 0, max_streak = 0, op = 0, sn0 = 0, sn1 = 0;
    double tm_pts = 0.0, tm_usd = 0.0, sl_pts = 0.0, usd = 0.0, peak = 0.0, dd = 0.0, su0 = 0.0, su1 = 0.0;
    int    hsz = (y < 0) ? 1 : g_rp_hunt_seq[y] + 1;
    int    hn[], hl[];
@@ -1822,11 +1858,12 @@ string ReplayStatsFor(int y) {
          case RX_TIME:  c_tm++; tm_pts += g_rt[i].pnl; tm_usd += g_rt[i].usd; if(g_rt[i].pnl > 0.0) tm_w++; break;
          case RX_WEEK:  c_wk++; break;
          case RX_SHIELD: c_sh++; break;
+         case RX_ZEXIT:  c_zx++; break;
       }
    }
    if(y < 0)
-      return StringFormat("\n   รวม 2 ระบบ: %d ไม้ | ชนะ %.0f%% | กำไรสุทธิ $%+.2f | DD $%.2f | SL %d โล่ %d ครบเวลา %d ปิดสัปดาห์ %d | ถืออยู่ %d",
-                          n, (n > 0 ? 100.0 * w / n : 0.0), usd, dd, c_sl, c_sh, c_tm, c_wk, op);
+      return StringFormat("\n   รวม 2 ระบบ: %d ไม้ | ชนะ %.0f%% | กำไรสุทธิ $%+.2f | DD $%.2f | SL %d โล่ %d Z %d ครบเวลา %d ปิดสัปดาห์ %d | ถืออยู่ %d",
+                          n, (n > 0 ? 100.0 * w / n : 0.0), usd, dd, c_sl, c_sh, c_zx, c_tm, c_wk, op);
    int    hc = 0, hmax = 0, hrec = 0, lmax = 0, lsum = 0;
    double hworst = 0.0, zsum = 0.0, zmax = 0.0;
    for(int h = 1; h < hsz; h++) {
@@ -1838,8 +1875,8 @@ string ReplayStatsFor(int y) {
       if(hn[h] > hmax)   hmax   = hn[h];
       if(hu[h] < hworst) hworst = hu[h];
    }
-   string s = StringFormat("\n   [%s%s] %d ไม้ | ชนะ %.0f%% | กำไรสุทธิ $%+.2f | DD $%.2f | SL %d โล่ %d ครบเวลา %d ปิดสัปดาห์ %d | ถืออยู่ %d",
-                           SysTxt(y), (SysOn(y) ? "" : " ปิดระบบ"), n, (n > 0 ? 100.0 * w / n : 0.0), usd, dd, c_sl, c_sh, c_tm, c_wk, op);
+   string s = StringFormat("\n   [%s%s] %d ไม้ | ชนะ %.0f%% | กำไรสุทธิ $%+.2f | DD $%.2f | SL %d โล่ %d Z %d ครบเวลา %d ปิดสัปดาห์ %d | ถืออยู่ %d",
+                           SysTxt(y), (SysOn(y) ? "" : " ปิดระบบ"), n, (n > 0 ? 100.0 * w / n : 0.0), usd, dd, c_sl, c_sh, c_zx, c_tm, c_wk, op);
    s += StringFormat("\n      SELL %d ไม้ $%+.2f | BUY %d ไม้ $%+.2f | ครบเวลา: กำไร %d / ขาดทุน-เสมอ %d เฉลี่ย %+.0f จุด ($%+.2f) | SL เฉลี่ย %+.0f จุด",
                      sn0, su0, sn1, su1, tm_w, c_tm - tm_w, (c_tm > 0 ? tm_pts / c_tm : 0.0), (c_tm > 0 ? tm_usd / c_tm : 0.0), (c_sl > 0 ? sl_pts / c_sl : 0.0));
    s += StringFormat("\n      ชุดล่าที่มีไม้ %d ชุด (สุทธิ ≥ 0: %d = %.0f%%) | ไม้ต่อชุด เฉลี่ย %.1f สูงสุด %d | เสียติดกันสูงสุด %d ไม้ | ชุดแย่สุด $%+.2f%s",
@@ -1868,7 +1905,7 @@ void ReplayWriteCSV(int done) {
    int h = FileOpen(fn, FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(h == INVALID_HANDLE) { PrintFormat("⚠️ เขียนไฟล์ %s ไม่สำเร็จ (error %d)", fn, GetLastError()); return; }
    FileWriteString(h, "hunt_id,seq,side,time_in,stop_price,peak,price_in,lot,sl_init,sl_init_pts,exit_deadline,zreg_in,zsma_in,rung_z,system,rung_px,sl_rung_px,loss_count,sl_capped,bar_range_pts," +
-                      "time_out,exit,hold_sec,pnl_pts,usd,profit_min_pts,profit_max_pts,profit_avg_pts,profit_max_sec,ext_n,chk_pnl_pts\r\n");
+                      "time_out,exit,hold_sec,pnl_pts,usd,profit_min_pts,profit_max_pts,profit_avg_pts,profit_max_sec,ext_n,chk_pnl_pts,shield_pts\r\n");
    for(int i = 0; i < ArraySize(g_rt); i++) {
       if(!RDone(g_rt[i].reason)) continue;
       string ln = StringFormat("%d,%d,%s,%s,%s,%s,%s,%.2f,%s,%.0f,%s,%.3f,%.3f,",
@@ -1876,14 +1913,14 @@ void ReplayWriteCSV(int done) {
                                TimeToString((datetime)(g_rt[i].msc_in / 1000), TIME_DATE|TIME_SECONDS), DoubleToString(g_rt[i].p_order, _Digits),
                                DoubleToString(g_rt[i].peak, _Digits), DoubleToString(g_rt[i].p_in, _Digits), g_rt[i].lot,
                                DoubleToString(g_rt[i].sl0, _Digits), PriceToPts(MathAbs(g_rt[i].sl0 - g_rt[i].p_in)),
-                               TimeToString(g_rt[i].deadline, TIME_DATE|TIME_SECONDS), g_rt[i].zr_in, g_rt[i].zs_in);
+                               (g_rt[i].deadline >= FAR_TIME ? "-" : TimeToString(g_rt[i].deadline, TIME_DATE|TIME_SECONDS)), g_rt[i].zr_in, g_rt[i].zs_in);
       ln += StringFormat("%.1f,%s,%s,%s,%d,%d,%.0f,", g_rt[i].rung_z, SysTxt(g_rt[i].sys), DoubleToString(g_rt[i].rung_px, _Digits),
                          DoubleToString(g_rt[i].sl_rung_px, _Digits), g_rt[i].loss_n, (g_rt[i].capped ? 1 : 0), PriceToPts(g_rt[i].bar_rng));
-      ln += StringFormat("%s,%s,%d,%.0f,%.2f,%.0f,%.0f,%.0f,%d,%d,%.0f\r\n",
+      ln += StringFormat("%s,%s,%d,%.0f,%.2f,%.0f,%.0f,%.0f,%d,%d,%.0f,%.0f\r\n",
                          TimeToString((datetime)(g_rt[i].msc_out / 1000), TIME_DATE|TIME_SECONDS), ReplayReasonCode(g_rt[i].reason),
                          (int)((g_rt[i].msc_out - g_rt[i].msc_in) / 1000), g_rt[i].pnl, g_rt[i].usd,
                          PriceToPts(g_rt[i].mae), PriceToPts(g_rt[i].mfe), ProfitAvgPts(i), (int)((g_rt[i].mfe_msc - g_rt[i].msc_in) / 1000),
-                         g_rt[i].ext, PriceToPts(g_rt[i].chk));
+                         g_rt[i].ext, PriceToPts(g_rt[i].chk), (g_rt[i].ext > 0 ? PriceToPts(g_rt[i].dir * (g_rt[i].sl - g_rt[i].p_in)) : 0.0));
       FileWriteString(h, ln);
    }
    FileClose(h);
@@ -2279,8 +2316,11 @@ string PositionLines(double bid, double ask, datetime now) {
       for(int k = ArraySize(g_pm) - 1; k >= 0; k--) {
          if(g_pm[k].tk != ticket) continue;
          long left = (long)(g_pm[k].deadline - now);
-         st = StringFormat(" | สูงสุด %+.0f | ⏱️ ตัดจบ %s (อีก %s)", PriceToPts(g_pm[k].mfe), TimeToString(g_pm[k].deadline, TIME_MINUTES|TIME_SECONDS),
-                           FormatDuration(left > 0 ? left : 0));
+         st = StringFormat(" | สูงสุด %+.0f", PriceToPts(g_pm[k].mfe));
+         if(g_pm[k].ext > 0) st += StringFormat(" | 🛡️ ไม้ขยายเวลา โล่ %+.0f | ออกเมื่อ %s กลับ %.1f%s", PriceToPts((is_buy ? 1 : -1) * (g_pm[k].shield - open)), SysZTxt(g_pm[k].sys), InpExtExitZ,
+                                             (g_pm[k].zarm ? " (เลยแล้ว)" : " (ยังไม่เลย)"));
+         if(g_pm[k].deadline < FAR_TIME)
+            st += StringFormat(" | ⏱️ ตัดจบ %s (อีก %s)", TimeToString(g_pm[k].deadline, TIME_MINUTES|TIME_SECONDS), FormatDuration(left > 0 ? left : 0));
          break;
       }
       out += StringFormat("\n  #%I64u [%s] %s %s %.2f @ %s | กำไร %+.0f จุด | SL %s | ถือ %s%s", ticket, SysTxt(MagicSys(PositionGetInteger(POSITION_MAGIC))), PositionGetString(POSITION_COMMENT),
@@ -2295,12 +2335,12 @@ void UpdateDashboard(int ts, datetime now) {
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    int pc[];
    CountPositions(pc);
-   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.66 — 2 ระบบ: REG (Z_reg, Magic %I64d) %s / SMA (Z_SMA, Magic %I64d) %s — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
+   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.67 (Z2.5) — 2 ระบบ: REG (Z_reg, Magic %I64d) %s / SMA (Z_SMA, Magic %I64d) %s — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | ไม้ขยายเวลา: กำไร > %.0f → โล่ %.0f +%.0f/แท่ง ออกเมื่อ Z กลับ %.1f | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
                              SysMagic(0), (InpUseReg ? "เปิด" : "ปิด"), SysMagic(1), (InpUseSma ? "เปิด" : "ปิด"),
                              InpHuntStartZ, InpRungStep_Z, InpRungMinGap_Pts,
                              InpMinBarRange_Pts, InpNoStopBarEnd_Sec,
                              InpHuntEndZ, InpStopDist_Pts, InpSLBuffer_Pts, (InpMaxRisk_Pts > 0.0 ? DoubleToString(InpMaxRisk_Pts, 0) : "ไม่จำกัด"), NormalizeLot(InpLot),
-                             InpExitMinutes, InpExitBeforeBreak_Sec,
+                             InpExitMinutes, InpExitBeforeBreak_Sec, InpExtMinProfit_Pts, InpExtShieldStep_Pts, InpExtShieldBarStep_Pts, InpExtExitZ,
                              (InpHuntMaxLosses > 0 ? IntegerToString(InpHuntMaxLosses) : "ไม่จำกัด"),
                              (InpHuntMaxLoss_Pts > 0.0 ? DoubleToString(InpHuntMaxLoss_Pts, 0) : "ไม่จำกัด"));
    msg += g_z_valid ? StringFormat("Z (%s, %d) : Z_reg %+.2f (กลาง %s, σ %.0f จุด%s) | Z_SMA %+.2f (SMA20 %s, σ %.0f จุด) | F %+.2f\n",
@@ -2350,8 +2390,8 @@ int OnInit() {
       Print("❌ ตัดจบ: ถือ ≥ 1 นาที, วินาทีก่อนตลาดพัก ≥ 0, TF จัดกลุ่มป้ายไม่เกิน D1");
       return(INIT_PARAMETERS_INCORRECT);
    }
-   if(InpExtMax < 0 || InpExtMax > 10 || InpExtMinutes < 1 || InpExtMinProfit_Pts < 0.0 || InpExtShieldStep_Pts < 0.0) {
-      Print("❌ ขยายเวลาตัดจบ: ครั้งสูงสุด 0-10, นาทีที่ขยาย ≥ 1, กำไรขั้นต่ำ / ระยะโล่ ≥ 0");
+   if(InpExtMinProfit_Pts < 0.0 || InpExtShieldStep_Pts < 0.0 || InpExtShieldBarStep_Pts < 0.0 || InpExtExitZ < 0.0) {
+      Print("❌ ไม้ขยายเวลา: กำไรขั้นต่ำ / โล่แรก / ดึงโล่ต่อแท่ง / Z ตัดจบ ต้อง ≥ 0");
       return(INIT_PARAMETERS_INCORRECT);
    }
    if(InpHuntMaxLoss_Pts < 0.0 ||
