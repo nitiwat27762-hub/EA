@@ -90,7 +90,7 @@ input int             InpNoStopBarEnd_Sec  = 2;          // งดวาง Stop
 input double          InpStopModStep_Pts   = 50.0;       // ขยับ Stop บนโบรกเมื่อราคาที่ควรเป็นเลื่อน ≥ กี่จุด
 input int             InpStopModSec        = 1;          // ขยับ Stop แต่ละใบไม่ถี่กว่าทุกกี่วินาที
 input double          InpSlippage_Pts      = 300.0;      // Slippage สูงสุดตอนส่งคำสั่ง (จุด)
-input long            InpMagic             = 880100;     // Magic Number ของระบบ REG (ระบบ SMA = ค่านี้ + 1)
+input long            InpMagic             = 880200;     // Magic Number ของระบบ REG (ระบบ SMA = ค่านี้ + 1)
 input string          InpOrderComment      = "7L-CNT";   // คอมเมนต์ออเดอร์ (ต่อท้ายด้วย R- / M- + S / B + เลขชุดล่า-ไม้ที่)
 
 input group "=== 3. ตัดจบไม้ตามเวลา (+ ขยายเวลา / โล่เมื่อกำไรดี) + หยุดชุด ==="
