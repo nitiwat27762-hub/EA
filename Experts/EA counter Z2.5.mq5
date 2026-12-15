@@ -1,9 +1,9 @@
 ﻿//+------------------------------------------------------------------+
 //|                                       Seven_Lines_Counter_EA.mq5 |
-//|      Z Rung-Ladder Stop EA for XAUUSD (v18.68, Z2.5)             |
+//|      Z Rung-Ladder Stop EA for XAUUSD (v18.69, Z2.5)             |
 //+------------------------------------------------------------------+
 //
-// 🎯 นิยามระบบ (EA counter Z2.5 v18.68 = Counter EA v18.66 + ไม้ขยายเวลาแบบใหม่ของ v18.70 + เส้น SMA20 / REG บนกราฟ — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500,
+// 🎯 นิยามระบบ (EA counter Z2.5 v18.69 = Counter EA v18.66 + ไม้ขยายเวลาแบบใหม่ของ v18.70 + เส้น SMA20 / REG บนกราฟ + FR — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500,
 //    SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า / ไม้ขยายเวลาเมื่อกำไร > 10,000: โล่ +3,000 ดึง +1,000 ทุกแท่งปิด ออกเมื่อ Z กลับ 1.5)
 //    Magic ค่าเริ่มต้น 880200 / 880201 (ไม่ชนกับ Seven_Lines_Counter_EA) ประวัติทุกเวอร์ชันอยู่ใน README.md
 // 📏 หน่วย "จุด" ทุก input = จุดของราคาทศนิยม 3 ตำแหน่ง (0.001) → 1,000 จุด = 1.000 $ (โบรก 2 ตำแหน่ง แปลงให้อัตโนมัติ)
@@ -13,7 +13,8 @@
 // 📐 Z-Score (TF ของ Z, 20 แท่ง, รวมแท่งปัจจุบันที่ราคา Bid)
 //  • Z_reg = (ราคา − เส้นถดถอยเชิงเส้น) / max(StdDev รอบเส้นถดถอย, 0.5 × StdDev ของส่วนต่างราคาต่อแท่ง)
 //  • Z_SMA = (ราคา − SMA20) / StdDev20
-//  • F (Z_float) = (ราคาเปิดแท่ง − SMA ตอนเปิดแท่ง) ÷ SD20 — แสดงผลอย่างเดียว
+//  • FS (Z_float SMA, เดิมชื่อ F) = (ราคาเปิดแท่ง − SMA ตอนเปิดแท่ง) ÷ SD20 = Z_SMA ณ ราคาเปิด — แสดงผลอย่างเดียว
+//  • FR (Z_float REG, v18.69) = (ราคาเปิดแท่ง − เส้นถดถอยตอนเปิดแท่ง) ÷ ตัวหาร Z_reg = Z_reg ณ ราคาเปิด — แสดงผลอย่างเดียว (ป้ายบนแท่ง / ป้าย Z สด)
 //
 // 🔀 2 ระบบเทรดทำงานพร้อมกันแบบอิสระ (v18.20) — กติกาเหมือนกันทุกอย่าง ต่างกันแค่ Z ที่ใช้
 //  • ระบบ REG: เริ่ม / ขั้นบันได / จบชุด ดู Z_reg อย่างเดียว | Magic = InpMagic | คอมเมนต์ "R-"
@@ -69,7 +70,7 @@
 // ⏱️ ความถี่: ทุก tick = Z สด / ยอด / ตัดจบตามเวลา / ซิงก์ Stop | ทุก 200 ms (Timer) = เหมือนกัน + ปิดสัปดาห์ | ทุก 1 วินาที = แสดงผล + Tick Replay
 //
 #property copyright   "Commander's Quant System"
-#property version     "18.68"
+#property version     "18.69"
 #property description "2 ระบบ (Z_reg / Z_SMA) Stop ขั้นบันได Z: ทุก 0.1 Z (เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไป + 100 (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ตัดจบเมื่อถือครบ 60 นาที / ไม้ขยายเวลา (กำไร > 10,000: โล่ +3,000 +1,000 ต่อแท่ง, ออกเมื่อ Z กลับ 1.5) สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
@@ -191,7 +192,8 @@ struct BarView {
    bool     ok[2];        // [0] = ที่ High (SELL), [1] = ที่ Low (BUY)
    double   zr[2];
    double   zs[2];
-   double   fz;           // Z_float (+ = ราคาเปิดเหนือ SMA)
+   double   fz;           // FS: Z_float SMA (+ = ราคาเปิดเหนือ SMA)
+   double   fr;           // FR: Z_float REG (+ = ราคาเปิดเหนือเส้นถดถอย)
 };
 struct ZCache {
    bool   ok;
@@ -247,6 +249,7 @@ double    g_bar0_open    = 0.0;
 double    g_bar0_fz      = 0.0;
 double    g_bar0_fsma    = 0.0;
 double    g_bar0_fsd     = 0.0;
+double    g_bar0_fr      = 0.0;   // FR ของแท่งปัจจุบัน (Z_reg ณ ราคาเปิด)
 
 // --- ชุดล่า + Stop (EA จริง) ---
 Hunt      g_h[4];                   // ชุดล่า index = ระบบ × 2 + ฝั่ง (0 REG SELL / 1 REG BUY / 2 SMA SELL / 3 SMA BUY)
@@ -530,13 +533,14 @@ bool ZForBarPrice(const double &c[], int j, double price, double &z_reg, double 
    return ComputeZ(sy, sxy, syy, y, sd, sdd, z_reg, z_sma, fit, sig, fl, mn, ssd);
 }
 
-double FloatAtOpen(const ZCache &zc, double open, double &sma, double &sd) {
+double FloatAtOpen(const ZCache &zc, double open, double &sma, double &sd, double &fr) {
    double zr, zs, fit, sig, mn, ssd;
    bool   fl;
-   sma = 0.0; sd = 0.0;
+   sma = 0.0; sd = 0.0; fr = 0.0;
    if(open <= 0.0 || !ZAtPrice(zc, open, zr, zs, fit, sig, fl, mn, ssd) || ssd <= 0.0) return 0.0;
    sma = zc.ref + mn;
    sd  = ssd;
+   fr  = zr;   // FR = Z_reg ณ ราคาเปิด
    return (open - sma) / sd;
 }
 
@@ -884,7 +888,7 @@ bool RefreshClosedBars() {
    g_bar0_hi   = iHigh(_Symbol, InpZ_Timeframe, 0);
    g_bar0_lo   = iLow (_Symbol, InpZ_Timeframe, 0);
    g_bar0_open = iOpen(_Symbol, InpZ_Timeframe, 0);
-   g_bar0_fz   = FloatAtOpen(g_zc, g_bar0_open, g_bar0_fsma, g_bar0_fsd);
+   g_bar0_fz   = FloatAtOpen(g_zc, g_bar0_open, g_bar0_fsma, g_bar0_fsd, g_bar0_fr);
    g_zbar_time = t0;
    g_z_ready   = true;
    return true;
@@ -1312,15 +1316,15 @@ void SetBarZLabels(const BarView &v) {
    for(int side = 0; side < 2; side++) {
       string name = OBJ_PREFIX + (side == 0 ? "ZL_S_" : "ZL_B_") + ts;
       double g    = (side == 0) ? 1.0 : -1.0;
-      double ar = g * v.zr[side], az = g * v.zs[side], fs = g * v.fz;
+      double ar = g * v.zr[side], az = g * v.zs[side], fs = g * v.fz, fr = g * v.fr;
       bool   show = v.ok[side] && (ar >= InpHuntStartZ || az >= InpHuntStartZ);
       if(!show) { DeleteLabel(name); continue; }
       double price = (side == 0) ? (v.hi + off) : (v.lo - off);
       EnsureBarText(name, v.t, price, side == 0, (side == 0 ? InpClrBarZSell : InpClrBarZBuy), true);
-      SetLabelText(name, StringFormat("R%+.2f  S%+.2f  F%+.1f", v.zr[side], v.zs[side], fs));
+      SetLabelText(name, StringFormat("R%+.2f  S%+.2f  FR%+.1f  FS%+.1f", v.zr[side], v.zs[side], fr, fs));
       ObjectSetString(0, name, OBJPROP_TOOLTIP,
-                      StringFormat("%s | ที่ %s: Z_reg %+.2f / Z_SMA %+.2f (เกณฑ์เริ่มล่า %.1f) | F %+.2f",
-                                   TimeToString(v.t, TIME_DATE|TIME_MINUTES), (side == 0 ? "High" : "Low"), v.zr[side], v.zs[side], InpHuntStartZ, fs));
+                      StringFormat("%s | ที่ %s: Z_reg %+.2f / Z_SMA %+.2f (เกณฑ์เริ่มล่า %.1f) | FR %+.2f / FS %+.2f",
+                                   TimeToString(v.t, TIME_DATE|TIME_MINUTES), (side == 0 ? "High" : "Low"), v.zr[side], v.zs[side], InpHuntStartZ, fr, fs));
    }
 }
 
@@ -1340,6 +1344,8 @@ void EvaluateClosedBars(int from_shift, int bars) {
       v.ok[1] = ZForBarPrice(c, j, r[j].low,  v.zr[1], v.zs[1]);
       double sma = 0.0, sd = 0.0;
       v.fz = SmaSdAt(c, j, r[j].open, sma, sd) ? (r[j].open - sma) / sd : 0.0;
+      double fzr = 0.0, fzs = 0.0;
+      v.fr = ZForBarPrice(c, j, r[j].open, fzr, fzs) ? fzr : 0.0;   // FR = Z_reg ณ ราคาเปิด
       SetBarZLabels(v);
    }
 }
@@ -1351,7 +1357,7 @@ void UpdateBarZLabels() {
    if(g_barz_bar == 0) { EvaluateClosedBars(1, InpBarZBars); g_barz_bar = t0; }
    else if(t0 != g_barz_bar) { EvaluateClosedBars(1, 1); PruneBarZLabels(); g_barz_bar = t0; }
    BarView v;
-   v.t = t0; v.hi = g_bar0_hi; v.lo = g_bar0_lo; v.open = g_bar0_open; v.fz = g_bar0_fz;
+   v.t = t0; v.hi = g_bar0_hi; v.lo = g_bar0_lo; v.open = g_bar0_open; v.fz = g_bar0_fz; v.fr = g_bar0_fr;
    double px[2];
    px[0] = g_bar0_hi; px[1] = g_bar0_lo;
    for(int s = 0; s < 2; s++) {
@@ -2245,7 +2251,7 @@ void UpdateLiveZLabel(double bid) {
       g_live_z_text = "";
       return;
    }
-   string text = StringFormat("R %+.2f | S %+.2f | F %+.1f ▶", g_z_reg, g_z_sma, g_bar0_fz);
+   string text = StringFormat("R %+.2f | S %+.2f | FR %+.1f | FS %+.1f ▶", g_z_reg, g_z_sma, g_bar0_fr, g_bar0_fz);
    int x = 0, y = 0;
    if(!ChartTimePriceToXY(0, 0, iTime(_Symbol, PERIOD_CURRENT, 0), bid, x, y)) return;
    int h = (int)ChartGetInteger(0, CHART_HEIGHT_IN_PIXELS, 0);
@@ -2267,8 +2273,8 @@ void UpdateLiveZLabel(double bid) {
    ObjectSetString(0,  LABEL_LIVE_Z, OBJPROP_TEXT, text);
    ObjectSetInteger(0, LABEL_LIVE_Z, OBJPROP_COLOR, LiveZColor(g_z));
    ObjectSetString(0,  LABEL_LIVE_Z, OBJPROP_TOOLTIP,
-                   StringFormat("Z_reg %+.3f (กลาง %s) | Z_SMA %+.3f (SMA20 %s) | F %+.2f", g_z_reg, DoubleToString(g_center, _Digits),
-                                g_z_sma, DoubleToString(g_sma_mean, _Digits), g_bar0_fz));
+                   StringFormat("Z_reg %+.3f (กลาง %s) | Z_SMA %+.3f (SMA20 %s) | FR %+.2f / FS %+.2f", g_z_reg, DoubleToString(g_center, _Digits),
+                                g_z_sma, DoubleToString(g_sma_mean, _Digits), g_bar0_fr, g_bar0_fz));
    g_live_z_text = text;
    g_live_z_y    = y;
 }
@@ -2425,7 +2431,7 @@ void UpdateDashboard(int ts, datetime now) {
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    int pc[];
    CountPositions(pc);
-   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.68 (Z2.5) — 2 ระบบ: REG (Z_reg, Magic %I64d) %s / SMA (Z_SMA, Magic %I64d) %s — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | ไม้ขยายเวลา: กำไร > %.0f → โล่ %.0f +%.0f/แท่ง ออกเมื่อ Z กลับ %.1f | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
+   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.69 (Z2.5) — 2 ระบบ: REG (Z_reg, Magic %I64d) %s / SMA (Z_SMA, Magic %I64d) %s — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | ไม้ขยายเวลา: กำไร > %.0f → โล่ %.0f +%.0f/แท่ง ออกเมื่อ Z กลับ %.1f | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
                              SysMagic(0), (InpUseReg ? "เปิด" : "ปิด"), SysMagic(1), (InpUseSma ? "เปิด" : "ปิด"),
                              InpHuntStartZ, InpRungStep_Z, InpRungMinGap_Pts,
                              InpMinBarRange_Pts, InpNoStopBarEnd_Sec,
@@ -2433,7 +2439,7 @@ void UpdateDashboard(int ts, datetime now) {
                              InpExitMinutes, InpExitBeforeBreak_Sec, InpExtMinProfit_Pts, InpExtShieldStep_Pts, InpExtShieldBarStep_Pts, InpExtExitZ,
                              (InpHuntMaxLosses > 0 ? IntegerToString(InpHuntMaxLosses) : "ไม่จำกัด"),
                              (InpHuntMaxLoss_Pts > 0.0 ? DoubleToString(InpHuntMaxLoss_Pts, 0) : "ไม่จำกัด"));
-   msg += g_z_valid ? StringFormat("Z (%s, %d) : Z_reg %+.2f (กลาง %s, σ %.0f จุด%s) | Z_SMA %+.2f (SMA20 %s, σ %.0f จุด) | F %+.2f\n",
+   msg += g_z_valid ? StringFormat("Z (%s, %d) : Z_reg %+.2f (กลาง %s, σ %.0f จุด%s) | Z_SMA %+.2f (SMA20 %s, σ %.0f จุด) | FS %+.2f\n",
                                    EnumToString(InpZ_Timeframe), InpZ_Period, g_z_reg, DoubleToString(g_center, _Digits), PriceToPts(g_sigma),
                                    (g_sigma_floor ? " พื้น" : ""), g_z_sma, DoubleToString(g_sma_mean, _Digits), PriceToPts(g_sma_sd), g_bar0_fz)
                     : "Z : รอข้อมูลแท่งเทียน...\n";
