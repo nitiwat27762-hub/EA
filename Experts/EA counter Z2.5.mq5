@@ -1,9 +1,9 @@
 ﻿//+------------------------------------------------------------------+
 //|                                       Seven_Lines_Counter_EA.mq5 |
-//|      Z Rung-Ladder Stop EA for XAUUSD (v18.67, Z2.5)             |
+//|      Z Rung-Ladder Stop EA for XAUUSD (v18.68, Z2.5)             |
 //+------------------------------------------------------------------+
 //
-// 🎯 นิยามระบบ (EA counter Z2.5 v18.67 = Counter EA v18.66 + ไม้ขยายเวลาแบบใหม่ของ v18.70 — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500,
+// 🎯 นิยามระบบ (EA counter Z2.5 v18.68 = Counter EA v18.66 + ไม้ขยายเวลาแบบใหม่ของ v18.70 + เส้น SMA20 / REG บนกราฟ — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500,
 //    SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า / ไม้ขยายเวลาเมื่อกำไร > 10,000: โล่ +3,000 ดึง +1,000 ทุกแท่งปิด ออกเมื่อ Z กลับ 1.5)
 //    Magic ค่าเริ่มต้น 880200 / 880201 (ไม่ชนกับ Seven_Lines_Counter_EA) ประวัติทุกเวอร์ชันอยู่ใน README.md
 // 📏 หน่วย "จุด" ทุก input = จุดของราคาทศนิยม 3 ตำแหน่ง (0.001) → 1,000 จุด = 1.000 $ (โบรก 2 ตำแหน่ง แปลงให้อัตโนมัติ)
@@ -59,12 +59,17 @@
 //  • สีตามระบบที่ถึง (โทนมืดสำหรับพื้นดำ): REG = น้ำเงินเข้ม / SMA = เหลืองเข้ม / ทั้งสอง = เขียวเข้ม (ปรับได้) | ป้าย ▲ / ▼ + R / S / RS + Z สูงสุด
 //  • แท่ง M15 ติดกัน ทิศ + ระบบเดียวกัน = แถบเดียว (ข้ามชั่วโมงได้) | ย้อนหลัง 30 วัน | แท่งปัจจุบันอัปเดตสด
 //
+// 📈 เส้น SMA20 / REG บนกราฟ (v18.68, แสดงผลอย่างเดียว): ค่ากลางที่ใช้คิด Z (TF ของ Z, 20 แท่ง) — แสดงได้ทุก TF ของกราฟ
+//  • SMA20 = ค่าเฉลี่ยราคาปิด 20 แท่ง (= MA(20, Close)) | REG = ค่าของเส้นถดถอยเชิงเส้น 20 แท่งที่แท่งนั้น (Linear Regression Curve)
+//  • อดีต: แต่ละแท่งปิดใช้ 20 แท่งที่จบที่แท่งนั้น (ค่าคงที่ ไม่วาดใหม่ย้อนหลัง) ต่อเป็นเส้น | ปัจจุบัน: จุดของแท่งที่กำลังวิ่งขยับตาม Bid สด
+//  • ย้อนหลัง 500 แท่ง (ปรับได้ 1-5,000) | สี SMA20 ทอง / REG ฟ้า (ปรับได้) | เปิด / ปิดแยกเส้น
+//
 // 🧪 Tick Replay: จำลองระบบเดียวกันจาก tick จริงย้อนหลัง → สถิติชุดล่า / ไม้ต่อชุด / เสียติดกันสูงสุด + CSV
 //
 // ⏱️ ความถี่: ทุก tick = Z สด / ยอด / ตัดจบตามเวลา / ซิงก์ Stop | ทุก 200 ms (Timer) = เหมือนกัน + ปิดสัปดาห์ | ทุก 1 วินาที = แสดงผล + Tick Replay
 //
 #property copyright   "Commander's Quant System"
-#property version     "18.67"
+#property version     "18.68"
 #property description "2 ระบบ (Z_reg / Z_SMA) Stop ขั้นบันได Z: ทุก 0.1 Z (เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไป + 100 (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ตัดจบเมื่อถือครบ 60 นาที / ไม้ขยายเวลา (กำไร > 10,000: โล่ +3,000 +1,000 ต่อแท่ง, ออกเมื่อ Z กลับ 1.5) สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
@@ -124,6 +129,9 @@ input bool            InpShowBarZ          = true;       // แสดงป้�
 input int             InpBarZBars          = 2000;       // จำนวนแท่งย้อนหลัง (TF ของ Z) ที่แสดงป้าย (สูงสุด 20,000)
 input int             InpBarZFontSize      = 8;          // ขนาดตัวอักษรป้าย Z บนแท่ง
 input double          InpBarZOffset_Pts    = 300.0;      // ระยะห่างป้ายจากไส้เทียน (จุด)
+input bool            InpShowSmaLine       = true;       // แสดงเส้น SMA20 (TF ของ Z) บนกราฟ ทั้งอดีตและปัจจุบัน (แสดงผลอย่างเดียว)
+input bool            InpShowRegLine       = true;       // แสดงเส้น REG (ค่าเส้นถดถอย 20 แท่ง, TF ของ Z) บนกราฟ ทั้งอดีตและปัจจุบัน (แสดงผลอย่างเดียว)
+input int             InpMidLineBars       = 500;        // เส้น SMA20 / REG: ย้อนหลังกี่แท่ง (TF ของ Z, 1-5000)
 input bool            InpShowReplay        = true;       // Tick Replay: จำลองไม้ย้อนหลังจาก tick จริง
 input int             InpReplayDays        = 10;         // Tick Replay: ย้อนหลังกี่วัน (1-60)
 input bool            InpReplayCSV         = false;      // Tick Replay: บันทึกไม้ลง CSV (MQL5/Files) — ค่าเริ่มต้นปิด (v18.64)
@@ -148,6 +156,8 @@ input color           InpClrH1Reg          = C'18,42,78';       // แถบ H1:
 input color           InpClrH1Sma          = C'70,60,10';       // แถบ H1: ถึงเกณฑ์เฉพาะ Z_SMA (เหลืองเข้ม)
 input color           InpClrH1Both         = C'18,62,28';       // แถบ H1: ถึงเกณฑ์ทั้ง Z_reg และ Z_SMA (เขียวเข้ม)
 input color           InpClrH1Text         = clrGray;           // แถบ H1: สีป้ายข้อความบนแถบ
+input color           InpClrSmaLine        = clrGold;           // เส้น SMA20
+input color           InpClrRegLine        = clrDodgerBlue;     // เส้น REG
 
 //====================================================================
 // 🔒 INTERNAL
@@ -1354,6 +1364,86 @@ void UpdateBarZLabels() {
 }
 
 //====================================================================
+// 📈 เส้น SMA20 / REG (v18.68, แสดงผลอย่างเดียว): ค่ากลางที่ใช้คิด Z_SMA / Z_reg ของแต่ละแท่ง
+//====================================================================
+datetime g_ml_bar = 0;                     // แท่ง (TF ของ Z) ที่วาดอดีตล่าสุด (0 = ยังไม่วาด)
+datetime g_ml_t   = 0;                     // เวลาแท่งปิดล่าสุดที่วาด (จุดเริ่มของเส้นปัจจุบัน)
+double   g_ml_s   = 0.0, g_ml_r = 0.0;     // SMA20 / REG ของแท่งปิดล่าสุด
+
+// SMA20 / ค่าเส้นถดถอยที่แท่ง j (ราคาปิด c[j - n + 1 .. j], c เรียงเก่า → ใหม่)
+bool MidAt(const double &c[], int j, double &sma, double &reg) {
+   int n = InpZ_Period;
+   if(j < n - 1) return false;
+   double ref = c[j], sy = 0.0, sxy = 0.0;
+   for(int k = 0; k < n; k++) { double y = c[j - n + 1 + k] - ref; sy += y; sxy += k * y; }
+   double N  = (double)n;
+   double sx = N * (N - 1.0) / 2.0, sxx = (N - 1.0) * N * (2.0 * N - 1.0) / 6.0;
+   double b  = (N * sxy - sx * sy) / (N * sxx - sx * sx);
+   double a  = (sy - b * sx) / N;
+   sma = ref + sy / N;
+   reg = ref + a + b * (N - 1.0);
+   return true;
+}
+
+void MidSeg(string name, datetime t0, double p0, datetime t1, double p1, color clr, string tip) {
+   if(ObjectFind(0, name) < 0) {
+      ObjectCreate(0, name, OBJ_TREND, 0, t0, p0, t1, p1);
+      ObjectSetInteger(0, name, OBJPROP_RAY_RIGHT, false);
+      ObjectSetInteger(0, name, OBJPROP_STYLE, STYLE_SOLID);
+      ObjectSetInteger(0, name, OBJPROP_WIDTH, 1);
+      ObjectSetInteger(0, name, OBJPROP_BACK, true);
+      ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+   } else {
+      ObjectMove(0, name, 0, t0, p0);
+      ObjectMove(0, name, 1, t1, p1);
+   }
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
+   ObjectSetString(0, name, OBJPROP_TOOLTIP, tip);
+}
+
+// ทุก 1 วินาที: แท่งใหม่ / ครั้งแรก → วาดอดีตใหม่ (InpMidLineBars แท่งปิด) | ทุกครั้ง → เส้นจากแท่งปิดล่าสุดถึงแท่งปัจจุบัน (ค่าสดที่ Bid)
+void UpdateMidLines() {
+   string pre = OBJ_PREFIX + "ML_";
+   if(!g_draw || (!InpShowSmaLine && !InpShowRegLine)) {
+      if(g_ml_bar != 0) { ObjectsDeleteAll(0, pre); g_ml_bar = 0; }
+      return;
+   }
+   datetime t0 = CurrentZBarTime();
+   if(t0 == 0 || !g_z_valid) return;
+   string tf = StringSubstr(EnumToString(InpZ_Timeframe), 7);
+   if(t0 != g_ml_bar) {
+      int      n = InpZ_Period;
+      MqlRates r[];
+      int got = CopyRates(_Symbol, InpZ_Timeframe, 1, InpMidLineBars + n, r);
+      if(got < n + 1) return;   // ประวัติยังไม่พร้อม → ลองใหม่รอบหน้า
+      double c[];
+      ArrayResize(c, got);
+      for(int i = 0; i < got; i++) c[i] = r[i].close;
+      ObjectsDeleteAll(0, pre);
+      bool have = false;
+      for(int j = n - 1; j < got; j++) {
+         double sm, rg;
+         if(!MidAt(c, j, sm, rg)) continue;
+         string ts = IntegerToString((long)r[j].time);
+         if(have) {
+            if(InpShowSmaLine) MidSeg(pre + "S_" + ts, g_ml_t, g_ml_s, r[j].time, sm, InpClrSmaLine,
+                                      StringFormat("SMA%d (%s) %s @ %s", n, tf, DoubleToString(sm, _Digits), TimeToString(r[j].time, TIME_DATE|TIME_MINUTES)));
+            if(InpShowRegLine) MidSeg(pre + "R_" + ts, g_ml_t, g_ml_r, r[j].time, rg, InpClrRegLine,
+                                      StringFormat("REG %d (%s) %s @ %s", n, tf, DoubleToString(rg, _Digits), TimeToString(r[j].time, TIME_DATE|TIME_MINUTES)));
+         }
+         g_ml_t = r[j].time; g_ml_s = sm; g_ml_r = rg; have = true;
+      }
+      if(!have) return;
+      g_ml_bar = t0;
+   }
+   if(InpShowSmaLine) MidSeg(pre + "S_NOW", g_ml_t, g_ml_s, t0, g_sma_mean, InpClrSmaLine,
+                             StringFormat("SMA%d (%s) ปัจจุบัน %s (สดที่ Bid)", InpZ_Period, tf, DoubleToString(g_sma_mean, _Digits)));
+   if(InpShowRegLine) MidSeg(pre + "R_NOW", g_ml_t, g_ml_r, t0, g_center, InpClrRegLine,
+                             StringFormat("REG %d (%s) ปัจจุบัน %s (สดที่ Bid)", InpZ_Period, tf, DoubleToString(g_center, _Digits)));
+}
+
+//====================================================================
 // 🎯 เส้นชุดล่า: ยอด (จุด) / Stop ที่รอ (ทึบ) / SL ของ Stop (ประ)
 //====================================================================
 void SetLevelLine(string name, datetime t0, datetime t1, double px, color clr, ENUM_LINE_STYLE st, int width, string tip) {
@@ -2335,7 +2425,7 @@ void UpdateDashboard(int ts, datetime now) {
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    int pc[];
    CountPositions(pc);
-   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.67 (Z2.5) — 2 ระบบ: REG (Z_reg, Magic %I64d) %s / SMA (Z_SMA, Magic %I64d) %s — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | ไม้ขยายเวลา: กำไร > %.0f → โล่ %.0f +%.0f/แท่ง ออกเมื่อ Z กลับ %.1f | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
+   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.68 (Z2.5) — 2 ระบบ: REG (Z_reg, Magic %I64d) %s / SMA (Z_SMA, Magic %I64d) %s — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | ไม้ขยายเวลา: กำไร > %.0f → โล่ %.0f +%.0f/แท่ง ออกเมื่อ Z กลับ %.1f | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
                              SysMagic(0), (InpUseReg ? "เปิด" : "ปิด"), SysMagic(1), (InpUseSma ? "เปิด" : "ปิด"),
                              InpHuntStartZ, InpRungStep_Z, InpRungMinGap_Pts,
                              InpMinBarRange_Pts, InpNoStopBarEnd_Sec,
@@ -2374,6 +2464,7 @@ void UpdateDashboard(int ts, datetime now) {
 int OnInit() {
    if(InpZ_Period < 3) { Print("❌ Period ต้องอย่างน้อย 3"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpBarZBars < 1 || InpBarZBars > 20000) { Print("❌ InpBarZBars ต้องอยู่ระหว่าง 1-20000"); return(INIT_PARAMETERS_INCORRECT); }
+   if(InpMidLineBars < 1 || InpMidLineBars > 5000) { Print("❌ InpMidLineBars ต้องอยู่ระหว่าง 1-5000"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpReplayDays < 1 || InpReplayDays > 60) { Print("❌ InpReplayDays ต้องอยู่ระหว่าง 1-60"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpH1BandDays < 1 || InpH1BandDays > 120 || InpH1BandZ <= 0.0) { Print("❌ แถบ H1: ย้อนหลัง 1-120 วัน, เกณฑ์ Z > 0"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpHuntStartZ <= 0.0 || InpHuntEndZ >= InpHuntStartZ || InpRungStep_Z <= 0.0 || InpRungMinGap_Pts < 0.0 || InpStopDist_Pts <= 0.0 || InpSLBuffer_Pts < 0.0 || InpLot <= 0.0 ||
@@ -2417,7 +2508,7 @@ int OnInit() {
    g_hunt_seq[0] = 0; g_hunt_seq[1] = 0;
    HuntRestore();
    ArrayResize(g_pm, 0);
-   ArrayResize(g_zl_names, 0); ArrayResize(g_zl_times, 0); g_barz_bar = 0; g_lbl_ver = 0; g_lay_sig = "";
+   ArrayResize(g_zl_names, 0); ArrayResize(g_zl_times, 0); g_barz_bar = 0; g_lbl_ver = 0; g_lay_sig = ""; g_ml_bar = 0;
    g_last_comment = ""; g_live_z_text = ""; g_live_z_y = -1; g_last_status = "เริ่มทำงาน";
    ReplayReset();
    ObjectsDeleteAll(0, OBJ_PREFIX);
@@ -2462,6 +2553,7 @@ void OnTimer() {
    if(!g_draw || GetTickCount() - g_heavy_ms < 1000) return;
    g_heavy_ms = GetTickCount();
    UpdateBarZLabels();
+   UpdateMidLines();
    UpdateH1Bands();
    ReplayStep();
    DrawHunt();
