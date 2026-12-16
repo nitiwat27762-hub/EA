@@ -1,9 +1,9 @@
 ﻿//+------------------------------------------------------------------+
 //|                                             EA Counter New Z.mq5 |
-//|      Z Rung-Ladder Stop EA for XAUUSD (v18.80)                   |
+//|      Z Rung-Ladder Stop EA for XAUUSD (v18.81)                   |
 //+------------------------------------------------------------------+
 //
-// 🎯 นิยามระบบ (v18.80 — เปลี่ยนชื่อเป็น EA Counter New Z + ระบบ REG เกณฑ์เริ่มแยก FLAT / COUNTER / WITH | v18.70 — สมการ Z_reg ใหม่: เส้นถดถอยจากแท่งปิด + ตัวหารมี σ ระยะยาว | v18.63 — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500, SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า) ประวัติทุกเวอร์ชันอยู่ใน README.md
+// 🎯 นิยามระบบ (v18.81 — ค่าเริ่มต้น REG ตามสถิติ CNZ_ZStats 60 วัน: ปิด FLAT, COUNTER 2.0, WITH 2.5, REG จบชุดที่ 1.5 | v18.80 — เปลี่ยนชื่อเป็น EA Counter New Z + ระบบ REG เกณฑ์เริ่มแยก FLAT / COUNTER / WITH | v18.70 — สมการ Z_reg ใหม่: เส้นถดถอยจากแท่งปิด + ตัวหารมี σ ระยะยาว | v18.63 — 2 ระบบอิสระ REG (Z_reg) / SMA (Z_SMA): Stop ขั้นบันไดทุก 0.1 Z ไล่หลังยอด 500, SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า) ประวัติทุกเวอร์ชันอยู่ใน README.md
 // 📏 หน่วย "จุด" ทุก input = จุดของราคาทศนิยม 3 ตำแหน่ง (0.001) → 1,000 จุด = 1.000 $ (โบรก 2 ตำแหน่ง แปลงให้อัตโนมัติ)
 //  ล่ายอดเขา / ก้นเหวเมื่อ Z สุดขั้ว: ทุกขั้น Z วาง Stop สวนกลับ → ยอดยังไปต่อ = ชน SL ที่ขั้นถัดไป (นับไม้เสีย)
 //  แล้วขั้นถัดไปวาง Stop ใหม่ วนจนกว่าจะเจอยอดจริง (Stop ถูกเกี่ยวแล้วราคาไม่กลับไปถึงขั้นถัดไป)
@@ -20,11 +20,12 @@
 //
 // 🧭 ระบบ REG: เกณฑ์เริ่มล่าแยกตามทิศเทียบเทรนด์ (v18.80, InpRegDirMode)
 //  • T = ความชันเส้นถดถอย (ราคาต่อแท่ง) ÷ σ_long = เส้นเทรนด์ขยับแท่งละกี่ "แท่งปกติ"
-//  • FLAT    : |T| < InpRegTrendFlat → ไม่มีเทรนด์ → เริ่มล่าที่ InpRegStartZ_Flat
+//  • FLAT    : |T| < InpRegTrendFlat → ไม่มีเทรนด์ → เริ่มล่าที่ InpRegStartZ_Flat หรือไม่ล่าเลย (InpRegAllowFlat = false, ค่าเริ่มต้น v18.81)
+//              สถิติ CNZ_ZStats (XAUUSD M15, ต.ค.–ธ.ค. 2026): FLAT ชนะ ~42% ขาดทุนทุกระดับ Z (Z สูงในตลาดไร้เทรนด์ = เบรกเอาต์ ไม่ดีดกลับ)
 //  • COUNTER : ราคาหลุดเส้นสวนทิศเทรนด์ (pullback: เทรนด์ลงแต่ราคาพุ่งขึ้นเหนือเส้น / เทรนด์ขึ้นแต่ราคาร่วงใต้เส้น)
 //              → ไม้ที่เปิด (ดีดกลับหาเส้น) ไปทางเดียวกับเทรนด์ → เริ่มล่าที่ InpRegStartZ_Counter
-//  • WITH    : ราคาหลุดเส้นตามทิศเทรนด์ (เร่งตัว / breakout) → ไม้ที่เปิดสวนเทรนด์ → เริ่มล่าที่ InpRegStartZ_With (สูงกว่า) หรือไม่ล่าเลย (InpRegAllowWith = false)
-//  • ทิศ + เกณฑ์ล็อกตอนเริ่มชุด: ขั้นบันไดของชุด = เกณฑ์นั้น + k × InpRungStep_Z | จบชุดเมื่อ Z_reg ≤ InpHuntEndZ (ร่วมกันทุกกรณี)
+//  • WITH    : ราคาหลุดเส้นตามทิศเทรนด์ (เร่งตัว / breakout) → ไม้ที่เปิดสวนเทรนด์ → เริ่มล่าที่ InpRegStartZ_With หรือไม่ล่าเลย (InpRegAllowWith = false)
+//  • ทิศ + เกณฑ์ล็อกตอนเริ่มชุด: ขั้นบันไดของชุด = เกณฑ์นั้น + k × InpRungStep_Z | จบชุดเมื่อ Z_reg ≤ InpRegHuntEndZ (v18.81 แยกจาก SMA, ร่วมกันทุกทิศ)
 //  • ระบบ SMA ไม่เปลี่ยน (เริ่มที่ InpHuntStartZ) | Tick Replay + CSV มีคอลัมน์ regime / trend_t ไว้ปรับเกณฑ์
 //  • F (Z_float) = (ราคาเปิดแท่ง − SMA ตอนเปิดแท่ง) ÷ SD20 — แสดงผลอย่างเดียว
 //
@@ -70,8 +71,8 @@
 // ⏱️ ความถี่: ทุก tick = Z สด / ยอด / ตัดจบตามเวลา / ซิงก์ Stop | ทุก 200 ms (Timer) = เหมือนกัน + ปิดสัปดาห์ | ทุก 1 วินาที = แสดงผล + Tick Replay
 //
 #property copyright   "Commander's Quant System"
-#property version     "18.80"
-#property description "EA Counter New Z — 2 ระบบ (Z_reg / Z_SMA) Stop ขั้นบันได Z (REG เกณฑ์เริ่มแยก FLAT / COUNTER / WITH): ทุก 0.1 Z (เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไป + 100 (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ตัดจบทุกไม้เมื่อถือครบ 60 นาที / 1 นาทีก่อนตลาดพัก สำหรับ XAUUSD (บัญชี Hedging)"
+#property version     "18.81"
+#property description "EA Counter New Z — 2 ระบบ (Z_reg / Z_SMA) Stop ขั้นบันได Z (REG เกณฑ์เริ่มแยกทิศ: COUNTER 2.0 / WITH 2.5 / FLAT ไม่ล่า): ทุก 0.1 Z (SMA เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไป + 100 (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ตัดจบทุกไม้เมื่อถือครบ 60 นาที / 1 นาทีก่อนตลาดพัก สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
 
@@ -105,12 +106,14 @@ input long            InpMagic             = 880200;     // Magic Number ขอ�
 input string          InpOrderComment      = "CNZ";      // คอมเมนต์ออเดอร์ (ต่อท้ายด้วย R- / M- + S / B + เลขชุดล่า-ไม้ที่)
 
 input group "=== 2.1 ระบบ REG: เกณฑ์เริ่มล่าแยกตามทิศเทียบเทรนด์ (FLAT / COUNTER / WITH) ==="
-input bool            InpRegDirMode        = true;       // REG: แยกเกณฑ์เริ่มล่าตามทิศ (false = ใช้ InpHuntStartZ ทุกกรณีแบบเดิม)
+input bool            InpRegDirMode        = true;       // REG: แยกเกณฑ์เริ่มล่าตามทิศ (false = ใช้ InpHuntStartZ / InpHuntEndZ ทุกกรณีแบบเดิม)
 input double          InpRegTrendFlat      = 0.10;       // REG: |T| (ความชันเส้น ÷ σ_long) ต่ำกว่านี้ = FLAT ไม่มีเทรนด์
-input double          InpRegStartZ_Flat    = 2.50;       // REG FLAT: เริ่มล่า + ขั้นแรก เมื่อ Z_reg ถึงค่านี้
-input double          InpRegStartZ_Counter = 2.50;       // REG COUNTER (ราคาหลุดเส้นสวนเทรนด์ = pullback): เริ่มล่าเมื่อ Z_reg ถึงค่านี้
-input double          InpRegStartZ_With    = 3.50;       // REG WITH (ราคาหลุดเส้นตามเทรนด์ = เร่งตัว / breakout): เริ่มล่าเมื่อ Z_reg ถึงค่านี้
+input bool            InpRegAllowFlat      = false;      // REG FLAT: อนุญาตให้ล่า (v18.81 ค่าเริ่มต้น false — สถิติ FLAT ขาดทุนทุกระดับ Z)
+input double          InpRegStartZ_Flat    = 3.50;       // REG FLAT: เริ่มล่า + ขั้นแรก เมื่อ Z_reg ถึงค่านี้ (ใช้เมื่อ InpRegAllowFlat = true)
+input double          InpRegStartZ_Counter = 2.00;       // REG COUNTER (ราคาหลุดเส้นสวนเทรนด์ = pullback): เริ่มล่าเมื่อ Z_reg ถึงค่านี้ (v18.81: 2.5 → 2.0)
+input double          InpRegStartZ_With    = 2.50;       // REG WITH (ราคาหลุดเส้นตามเทรนด์ = เร่งตัว / breakout): เริ่มล่าเมื่อ Z_reg ถึงค่านี้ (v18.81: 3.5 → 2.5)
 input bool            InpRegAllowWith      = true;       // REG WITH: อนุญาตให้ล่า (false = ไม่เปิดไม้สวนเทรนด์ที่กำลังเร่งตัวเลย)
+input double          InpRegHuntEndZ       = 1.50;       // REG: จบชุดล่าเมื่อ Z_reg กลับมา ≤ ค่านี้ (ต้องต่ำกว่าเกณฑ์เริ่มทุกทิศที่เปิด | SMA ใช้ InpHuntEndZ)
 
 input group "=== 3. ตัดจบไม้ตามเวลา (ทุกไม้, ไม่มี TP / โล่) + หยุดชุด ==="
 input ENUM_TIMEFRAMES InpExit_Timeframe    = PERIOD_M15; // TF ที่จัดกลุ่มป้ายไม้บนกราฟ (ป้ายข้อความเฉพาะไม้สุดท้ายของแท่ง)
@@ -588,13 +591,15 @@ int RegRegime(int side, double T) {
    return (SideG(side) * T < 0.0) ? 1 : 2;
 }
 string RegimeTxt(int rg) { return (rg == 0) ? "FLAT" : (rg == 1) ? "COUNTER" : (rg == 2) ? "WITH" : "-"; }
-// เกณฑ์เริ่มล่า (Z ของขั้นแรก) ของระบบ REG ตามทิศ — DBL_MAX = ไม่ล่า (WITH ที่ปิดไว้) | ปิดโหมดแยกทิศ = InpHuntStartZ
+// เกณฑ์เริ่มล่า (Z ของขั้นแรก) ของระบบ REG ตามทิศ — DBL_MAX = ไม่ล่า (FLAT / WITH ที่ปิดไว้) | ปิดโหมดแยกทิศ = InpHuntStartZ
 double RegStartZ(int rg) {
    if(!InpRegDirMode) return InpHuntStartZ;
-   if(rg == 0) return InpRegStartZ_Flat;
+   if(rg == 0) return InpRegAllowFlat ? InpRegStartZ_Flat : DBL_MAX;
    if(rg == 1) return InpRegStartZ_Counter;
    return InpRegAllowWith ? InpRegStartZ_With : DBL_MAX;
 }
+// เกณฑ์จบชุดล่าของระบบ: REG (โหมดแยกทิศ) = InpRegHuntEndZ | SMA / REG แบบเดิม = InpHuntEndZ
+double HuntEndZ(int sys) { return (sys == 0 && InpRegDirMode) ? InpRegHuntEndZ : InpHuntEndZ; }
 string StartZTxt(double z) { return (z >= DBL_MAX) ? "ไม่ล่า" : DoubleToString(z, 1); }
 // T = ความชันเส้นถดถอย ÷ σ_long ของแคช
 double RegTrendT(const ZCache &zc) { return (zc.ok && zc.sig > 0.0) ? zc.rb / zc.sig : 0.0; }
@@ -650,7 +655,7 @@ void HuntUpdate(Hunt &H, int sys, int side, double zr, double zs, double bid, do
       H.sys = sys; H.rung = -1; H.rpx = 0.0; H.npx = 0.0; H.e = pe; H.net = 0.0; H.halt = false; H.top = bid;
       H.base = base; H.regime = rg; H.tr = T;   // ล็อกทิศ + เกณฑ์ไว้ทั้งชุด
    }
-   else if(zd <= InpHuntEndZ) { H.active = false; H.armed = false; H.rung = -1; H.losses = 0; H.net = 0.0; H.halt = false; return; }
+   else if(zd <= HuntEndZ(sys)) { H.active = false; H.armed = false; H.rung = -1; H.losses = 0; H.net = 0.0; H.halt = false; return; }
    if(g * pe > g * H.e) H.e = pe;
    bool fresh = (H.rung < 0) || g * (bid - H.top) > 0.0;   // ขั้นใหม่ต้องเป็นยอดใหม่ของชุด (ทุกแท่งตั้งแต่เริ่มชุด)
    if(g * bid > g * H.top) H.top = bid;
@@ -2176,7 +2181,7 @@ string HuntLine(int h) {
       if(sy == 1) return StringFormat("%s : รอ %s %s%.1f", side, SysZTxt(sy), (s == 0 ? "≥ +" : "≤ −"), InpHuntStartZ);
       int    rg = RegRegime(s, g_reg_t);
       double bz = RegStartZ(rg);
-      if(bz >= DBL_MAX) return StringFormat("%s : ⛔ ตอนนี้ WITH (T %+.2f) → ไม่ล่า (InpRegAllowWith = false)", side, g_reg_t);
+      if(bz >= DBL_MAX) return StringFormat("%s : ⛔ ตอนนี้ %s (T %+.2f) → ไม่ล่า (%s = false)", side, RegimeTxt(rg), g_reg_t, (rg == 0 ? "InpRegAllowFlat" : "InpRegAllowWith"));
       return StringFormat("%s : รอ %s %s%.1f (%s, T %+.2f)", side, SysZTxt(sy), (s == 0 ? "≥ +" : "≤ −"), bz, RegimeTxt(rg), g_reg_t);
    }
    string st = StringFormat("%s : ล่าอยู่ ชุด %d (เริ่ม %s%s)", side, g_h[h].id, TimeToString(g_h[h].start, TIME_MINUTES),
@@ -2188,7 +2193,7 @@ string HuntLine(int h) {
       st += StringFormat(" | ⚠️ SL ติดเพดาน %.0f (ขั้นถัดไปไกลกว่า)", InpMaxRisk_Pts);
    st += StringFormat(" | ไม้ชุดนี้ %d เสีย %d%s", g_h[h].fills, g_h[h].losses, (InpHuntMaxLosses > 0 ? StringFormat(" / %d", InpHuntMaxLosses) : ""));
    st += StringFormat(" | สุทธิชุด %+.0f", PriceToPts(g_h[h].net));
-   if(g_h[h].halt) return st + StringFormat(" | ⛔ หยุดชุด: เสีย %d ไม้ / ขาดทุนสะสม %.0f จุด (รอจบชุด %s ≤ %.1f)", g_h[h].losses, PriceToPts(MathMax(0.0, -g_h[h].net)), SysZTxt(sy), InpHuntEndZ);
+   if(g_h[h].halt) return st + StringFormat(" | ⛔ หยุดชุด: เสีย %d ไม้ / ขาดทุนสะสม %.0f จุด (รอจบชุด %s ≤ %.1f)", g_h[h].losses, PriceToPts(MathMax(0.0, -g_h[h].net)), SysZTxt(sy), HuntEndZ(sy));
    if(g_h[h].tk != 0)      st += StringFormat(" | 📌 Stop %s SL %s", DoubleToString(g_h[h].op, _Digits), DoubleToString(g_h[h].osl, _Digits));
    else if(!g_h[h].armed)  st += " | ⏳ ขั้นนี้เข้าไม้แล้ว รอขั้นถัดไป";
    else                    st += " | รอวาง Stop " + DoubleToString(HuntStopPx(g_h[h], s), _Digits) + " (ติดสเปรด / เวลา / ใกล้ตลาดพัก / แท่งเล็ก / วินาทีท้ายแท่ง / ราคาเลยจุด Stop)";
@@ -2227,7 +2232,7 @@ void UpdateDashboard(int ts, datetime now) {
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    int pc[];
    CountPositions(pc);
-   string msg = StringFormat("=== 📊 EA Counter New Z v18.80 — 2 ระบบ: REG (Z_reg, Magic %I64d) %s / SMA (Z_SMA, Magic %I64d) %s — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
+   string msg = StringFormat("=== 📊 EA Counter New Z v18.81 — 2 ระบบ: REG (Z_reg, Magic %I64d) %s / SMA (Z_SMA, Magic %I64d) %s — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f [REG แยกทิศดูบรรทัด REG] ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
                              SysMagic(0), (InpUseReg ? "เปิด" : "ปิด"), SysMagic(1), (InpUseSma ? "เปิด" : "ปิด"),
                              InpHuntStartZ, InpRungStep_Z, InpRungMinGap_Pts,
                              InpMinBarRange_Pts, InpNoStopBarEnd_Sec,
@@ -2242,8 +2247,8 @@ void UpdateDashboard(int ts, datetime now) {
                     : "Z : รอข้อมูลแท่งเทียน...\n";
    if(InpUseReg)
       msg += InpRegDirMode
-             ? StringFormat("REG เกณฑ์ตามทิศ : T %+.2f (|T| < %.2f = FLAT) | FLAT %s / COUNTER %s / WITH %s | ตอนนี้ ↑SELL %s ≥ %s / ↓BUY %s ≥ %s\n",
-                            g_reg_t, InpRegTrendFlat, StartZTxt(RegStartZ(0)), StartZTxt(RegStartZ(1)), StartZTxt(RegStartZ(2)),
+             ? StringFormat("REG เกณฑ์ตามทิศ : T %+.2f (|T| < %.2f = FLAT) | FLAT %s / COUNTER %s / WITH %s | จบชุด ≤ %.1f | ตอนนี้ ↑SELL %s ≥ %s / ↓BUY %s ≥ %s\n",
+                            g_reg_t, InpRegTrendFlat, StartZTxt(RegStartZ(0)), StartZTxt(RegStartZ(1)), StartZTxt(RegStartZ(2)), InpRegHuntEndZ,
                             RegimeTxt(RegRegime(0, g_reg_t)), StartZTxt(RegStartZ(RegRegime(0, g_reg_t))),
                             RegimeTxt(RegRegime(1, g_reg_t)), StartZTxt(RegStartZ(RegRegime(1, g_reg_t))))
              : StringFormat("REG เกณฑ์ตามทิศ : ปิด (ใช้ %.1f ทุกกรณี) | T %+.2f\n", InpHuntStartZ, g_reg_t);
@@ -2289,9 +2294,9 @@ int OnInit() {
       Print("❌ เพดาน SL ต้องเป็น 0 (ไม่จำกัด) หรือ ≥ 100 จุด | ขนาดแท่งขั้นต่ำ ≥ 0 | งด Stop ท้ายแท่ง ≥ 0 วินาที");
       return(INIT_PARAMETERS_INCORRECT);
    }
-   if(InpRegDirMode && (InpRegTrendFlat < 0.0 || InpRegStartZ_Flat <= InpHuntEndZ || InpRegStartZ_Counter <= InpHuntEndZ ||
-                        (InpRegAllowWith && InpRegStartZ_With <= InpHuntEndZ))) {
-      Print("❌ REG แยกทิศ: InpRegTrendFlat ≥ 0 และเกณฑ์เริ่ม FLAT / COUNTER / WITH ต้องมากกว่า InpHuntEndZ");
+   if(InpRegDirMode && (InpRegTrendFlat < 0.0 || InpRegHuntEndZ < 0.0 || InpRegStartZ_Counter <= InpRegHuntEndZ ||
+                        (InpRegAllowFlat && InpRegStartZ_Flat <= InpRegHuntEndZ) || (InpRegAllowWith && InpRegStartZ_With <= InpRegHuntEndZ))) {
+      Print("❌ REG แยกทิศ: InpRegTrendFlat ≥ 0, InpRegHuntEndZ ≥ 0 และเกณฑ์เริ่ม FLAT / COUNTER / WITH (ที่เปิด) ต้องมากกว่า InpRegHuntEndZ");
       return(INIT_PARAMETERS_INCORRECT);
    }
    if(!InpUseReg && !InpUseSma) { Print("❌ ต้องเปิดอย่างน้อย 1 ระบบ (InpUseReg / InpUseSma)"); return(INIT_PARAMETERS_INCORRECT); }
