@@ -1,10 +1,10 @@
 ﻿//+------------------------------------------------------------------+
 //|                                       Seven_Lines_Counter_EA.mq5 |
-//|      Z Rung-Ladder Stop EA for XAUUSD (v18.73, Z2.5, REG only)   |
+//|      Z Rung-Ladder Stop EA for XAUUSD (v18.74, Z2.5, REG only)   |
 //+------------------------------------------------------------------+
 //
-// 🎯 นิยามระบบ (EA counter Z2.5 v18.73 = Counter EA v18.66 + ไม้ขยายเวลาแบบใหม่ของ Seven_Lines v18.70 + เส้น REG บนกราฟ + FR | v18.71: ระบบเดียว REG — เอาระบบ SMA ออกทั้งหมด + CSV เพิ่มคอลัมน์วิเคราะห์ | v18.72: กรองระยะโยน < 4.5σ | v18.73: เปลี่ยนเป็นกรองเทรนด์ของเส้น REG — นิยาม ไม่ใช่ค่าที่ fit)
-//    Stop ขั้นบันไดทุก 0.1 Z_reg ไล่หลังยอด 500, SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000 + กรองเทรนด์ (SELL เมื่อ REG แบน/ลง, BUY เมื่อ REG แบน/ขึ้น), ตัดจบไม้ 60 นาทีหลังเข้า
+// 🎯 นิยามระบบ (EA counter Z2.5 v18.74 = Counter EA v18.66 + ไม้ขยายเวลาแบบใหม่ของ Seven_Lines v18.70 + เส้น REG บนกราฟ + FR | v18.71: ระบบเดียว REG — เอาระบบ SMA ออกทั้งหมด + CSV เพิ่มคอลัมน์วิเคราะห์ | v18.72: กรองระยะโยน < 4.5σ | v18.73: กรองเทรนด์ REG | v18.74: เอากรองเทรนด์ / ระยะโยนออกทั้งหมด)
+//    Stop ขั้นบันไดทุก 0.1 Z_reg ไล่หลังยอด 500, SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า
 //    ไม้ขยายเวลาเมื่อกำไร > 10,000: โล่ +3,000 ดึง +1,000 ทุกแท่งปิด ออกเมื่อ Z_reg กลับ 1.5
 //    Magic ค่าเริ่มต้น 880200 (ไม่ชนกับ Seven_Lines_Counter_EA) ประวัติทุกเวอร์ชันอยู่ใน README.md
 // 📏 หน่วย "จุด" ทุก input = จุดของราคาทศนิยม 3 ตำแหน่ง (0.001) → 1,000 จุด = 1.000 $ (โบรก 2 ตำแหน่ง แปลงให้อัตโนมัติ)
@@ -37,11 +37,7 @@
 //  • ช่วงห้ามเข้าหลังตลาดเปิด / ก่อนตลาดปิดสัปดาห์ / 60 วินาทีก่อนตลาดพัก (รายวัน) / ระหว่างตลาดพัก → ไม่มี Stop
 //  • กรองแท่ง (v18.30): แท่ง M15 ที่กำลังวิ่งกว้าง (High − Low) < 3,000 จุด (v18.61, เดิม 10,000) → งดวาง Stop (ขั้น / ยอดยังนับต่อ) ถึงเกณฑ์แล้วผ่านทั้งแท่ง
 //  • งดวาง Stop 2 วินาทีสุดท้ายของแท่ง M15 (v18.50)
-//  • กรองเทรนด์ (v18.73, แทนกรองระยะโยน 4.5σ ของ v18.72): วาง Stop SELL ได้เมื่อเส้น REG แบนหรือชี้ลง / BUY ได้เมื่อแบนหรือชี้ขึ้น
-//    ความชัน = เส้น REG เดียวกับที่คิด Z (19 แท่งปิด + ราคาปัจจุบัน) | ชันไปทางเดียวกับการโยน → งดวาง / ลบ Stop ที่รอ (ชุด / ขั้น / ยอดยังนับต่อ)
-//    เหตุผล: ระยะโยน = Z + ความลึกของพื้นใต้เส้น REG และความลึกนั้นมาจากความชันของเส้น (สัมพันธ์ 0.81) → สวนเส้นที่กำลังชันไปทางโยน = สวนเทรนด์
-//    เกณฑ์ 0 เป็นขอบตามนิยาม (ขึ้น / ลง) ไม่ได้ fit จากข้อมูล — ค่า 4.5σ ของ v18.72 fit จาก Replay ชุดเดียวกับที่ทดสอบ (in-sample) จึงเลิกใช้
-//    ปิดได้ (InpTrendFilter = false) เพื่อ Replay เทียบ — CSV ยังเก็บ m15_slope_pts / throw_sd ไว้วิเคราะห์
+//  • v18.72-74: ไม่มีกรองระยะโยน / กรองเทรนด์ (v18.72 ใช้ระยะโยน < 4.5σ, v18.73 ใช้ทิศเส้น REG — Replay 180 วัน ช่วงข้อมูลที่ไม่เคยใช้ยังขาดทุนทั้งคู่ → v18.74 เอาออก)
 //
 // ⏱️ ตัดจบไม้ตามเวลา (ทุกไม้ กำไรหรือขาดทุน, ไม่มี TP) + ไม้ขยายเวลา (v18.67 = กติกาเดียวกับ Seven_Lines_Counter_EA v18.70)
 //  • v18.61: ปิดเมื่อถือครบ 60 นาทีนับจากเวลาเข้า เช่น เข้า 10:07:20 → ปิด 11:07:20
@@ -65,13 +61,13 @@
 //  • ย้อนหลัง 500 แท่ง (ปรับได้ 1-5,000) | สีฟ้า (ปรับได้) | เปิด / ปิดได้
 //
 // 🧪 Tick Replay: จำลองระบบเดียวกันจาก tick จริงย้อนหลัง → สถิติชุดล่า / ไม้ต่อชุด / เสียติดกันสูงสุด + CSV
-//  • v18.71-72: CSV คอลัมน์วิเคราะห์ท้ายตาราง (จุดเริ่มชุด / พื้นของการโยน / เส้น REG / Z H1 / ความชัน / σ / ระยะโยน) — v18.72 ลบคอลัมน์ที่ไม่ได้ผลออก
+//  • v18.71-72: CSV คอลัมน์วิเคราะห์ท้ายตาราง (จุดเริ่มชุด / พื้นของการโยน / เส้น REG / Z H1 / ความชัน / σ) — v18.72 ลบคอลัมน์ที่ไม่ได้ผลออก, v18.74 ลบ throw_sd (คิดย้อนหลังได้จาก peak / swing20_px / sd_reg_pts)
 //
 // ⏱️ ความถี่: ทุก tick = Z สด / ยอด / ตัดจบตามเวลา / ซิงก์ Stop | ทุก 200 ms (Timer) = เหมือนกัน + ปิดสัปดาห์ | ทุก 1 วินาที = แสดงผล + Tick Replay
 //
 #property copyright   "Commander's Quant System"
-#property version     "18.73"
-#property description "ระบบ REG (Z_reg) Stop ขั้นบันได Z: ทุก 0.1 Z (เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไป + 100 (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ตัดจบเมื่อถือครบ 60 นาที / ไม้ขยายเวลา (กำไร > 10,000: โล่ +3,000 +1,000 ต่อแท่ง, ออกเมื่อ Z กลับ 1.5), กรองเทรนด์ REG (SELL เมื่อแบน/ลง, BUY เมื่อแบน/ขึ้น) สำหรับ XAUUSD (บัญชี Hedging)"
+#property version     "18.74"
+#property description "ระบบ REG (Z_reg) Stop ขั้นบันได Z: ทุก 0.1 Z (เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไป + 100 (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ตัดจบเมื่อถือครบ 60 นาที / ไม้ขยายเวลา (กำไร > 10,000: โล่ +3,000 +1,000 ต่อแท่ง, ออกเมื่อ Z กลับ 1.5) สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
 
@@ -90,7 +86,6 @@ input double          InpRungStep_Z        = 0.10;       // ขั้นบั�
 input double          InpRungMinGap_Pts    = 500.0;      // ขั้นต้องห่างกันอย่างน้อยกี่จุด (ขั้น Z ได้น้อยกว่านี้ → ใช้ค่านี้)
 input double          InpMaxRisk_Pts       = 10000.0;    // เพดาน SL: SL ห่างราคา Stop ไม่เกินกี่จุด (ขั้นถัดไปไกลกว่านี้ → SL = Stop ± ค่านี้, 0 = ไม่จำกัด)
 input double          InpMinBarRange_Pts   = 3000.0;     // วาง Stop ได้เมื่อแท่ง (TF ของ Z) ที่กำลังวิ่งกว้าง High − Low ≥ กี่จุด (0 = ไม่กรอง)
-input bool            InpTrendFilter       = true;       // กรองเทรนด์: SELL เมื่อเส้น REG แบน/ชี้ลง, BUY เมื่อแบน/ชี้ขึ้น (ชันไปทางเดียวกับการโยน → งดวาง Stop) — v18.73
 input double          InpStopDist_Pts      = 500.0;      // Stop ห่างจากยอดในขั้นกี่จุด (ไล่ตามยอดใหม่ภายในขั้น, ราคาหันกลับเท่านี้ = เข้า)
 input double          InpSLBuffer_Pts      = 100.0;      // SL = ราคาขั้นถัดไป + ค่านี้ (Sell, Buy กลับด้าน) — เผื่อสเปรด ให้ Bid แตะขั้นถัดไปก่อน SL ชน
 input double          InpLot               = 0.01;       // Lot ทุกไม้
@@ -132,7 +127,7 @@ input double          InpBarZOffset_Pts    = 300.0;      // ระยะห่�
 input bool            InpShowRegLine       = true;       // แสดงเส้น REG (ค่าเส้นถดถอย 20 แท่ง, TF ของ Z) บนกราฟ ทั้งอดีตและปัจจุบัน (แสดงผลอย่างเดียว)
 input int             InpMidLineBars       = 500;        // เส้น REG: ย้อนหลังกี่แท่ง (TF ของ Z, 1-5000)
 input bool            InpShowReplay        = true;       // Tick Replay: จำลองไม้ย้อนหลังจาก tick จริง
-input int             InpReplayDays        = 10;         // Tick Replay: ย้อนหลังกี่วัน (1-180, v18.73)
+input int             InpReplayDays        = 10;         // Tick Replay: ย้อนหลังกี่วัน (1-180)
 input bool            InpReplayCSV         = false;      // Tick Replay: บันทึกไม้ลง CSV (MQL5/Files) — ค่าเริ่มต้นปิด (v18.64)
 input bool            InpShowH1Band        = true;       // แถบช่วงเวลา H1: แท่ง M15 ที่ราคาทำให้ Z_reg ของ H1 ถึง ±เกณฑ์ (แสดงผลอย่างเดียว)
 input double          InpH1BandZ           = 2.5;        // แถบ H1: เกณฑ์ |Z| (ดูที่ High = Z+ / Low = Z−)
@@ -232,7 +227,6 @@ bool      g_sigma_floor  = false;
 double    g_bar0_hi      = 0.0;
 double    g_bar0_lo      = 0.0;
 double    g_bar0_open    = 0.0;
-double    g_slope        = 0.0;   // v18.73: ความชันเส้น REG (ราคา / แท่ง) ณ Bid ล่าสุด — ใช้กรองเทรนด์
 double    g_bar0_fr      = 0.0;   // FR ของแท่งปัจจุบัน (Z_reg ณ ราคาเปิด)
 
 // --- ชุดล่า + Stop (EA จริง) ---
@@ -606,13 +600,6 @@ void HuntFilled(Hunt &H) {
 // ฝั่งนี้ต้องมี Stop ไหม (ไม่รวมตัวกรองเวลา / สเปรด)
 bool HuntWant(const Hunt &H) { return H.active && H.armed && !H.halt; }
 
-// v18.72 ระยะโยน (v18.73: เก็บลง CSV อย่างเดียว ไม่ได้กรอง): ยอดในขั้นห่างพื้นของการโยนกี่ σ (SELL: ยอด − Low ต่ำสุด / BUY: High สูงสุด − ยอด) — −1 = คิดไม่ได้
-double ThrowSD(const Hunt &H, int side, double swing, double sigma) {
-   if(swing <= 0.0 || sigma <= 0.0 || H.e <= 0.0) return -1.0;
-   return MathMax(0.0, SideG(side) * (H.e - swing)) / sigma;
-}
-// v18.73 กรองเทรนด์: เส้น REG ไม่ชันไปทางเดียวกับการโยน (SELL: ความชัน ≤ 0 / BUY: ≥ 0) → วาง Stop ได้
-bool TrendOK(int side, double slope) { return !InpTrendFilter || SideG(side) * slope <= 0.0; }
 
 // Stop ที่ราคา p / SL sl วางได้ไหม (ห่างราคาปัจจุบันเกิน stops level)
 bool HuntStopValid(int side, double p, double sl, double bid, double ask, double stops) {
@@ -853,7 +840,7 @@ bool UpdateZ(double bid) {
    bool   fl;
    if(!ZAtPrice(g_zc, bid, zr, fit, sig, fl, sl)) return false;
    g_z_reg = zr;
-   g_center = g_ref + fit; g_sigma = sig; g_sigma_floor = fl; g_slope = sl;
+   g_center = g_ref + fit; g_sigma = sig; g_sigma_floor = fl;
    g_z_valid = true;
    return true;
 }
@@ -881,7 +868,7 @@ string FillMsg(const Hunt &H, int s) {
                        RungTxt(H), NextTxt(H), DoubleToString(H.npx, _Digits));
 }
 
-// ซิงก์ Stop ของทั้ง 2 ชุดล่า (2 ฝั่ง) (ทุก tick + 200 ms) — เส้น REG ชันไปทางเดียวกับการโยน = ไม่ควรมี Stop (v18.73 กรองเทรนด์):
+// ซิงก์ Stop ของทั้ง 2 ชุดล่า (2 ฝั่ง) (ทุก tick + 200 ms):
 //   อัปเดตขั้น / ยอด → ลบ Stop ที่ไม่ควรมี (นอกชุดล่า / ขั้นนี้เข้าแล้ว / หยุดชุด / ช่วงห้ามเข้า / ใกล้ตลาดพัก / สเปรดกว้าง / แท่งเล็ก / วินาทีท้ายแท่ง / ใบซ้ำ / ออเดอร์ชนิดอื่น) → วางที่ขาด → ขยับตามยอด / ขั้น
 // มีไม้จริงที่ขยายเวลาตัดจบอยู่ไหม (→ งดล่า)
 bool ExtPausedLive() {
@@ -905,7 +892,7 @@ void HuntLiveSync(datetime now, int ts, long now_msc, double bid, double ask) {
    }
    bool allowed = !pause && (ts == TS_OPEN) && !NearBreak(now) && TradeAllowed() && !SpreadBlocked(g_spread_blk, bid, ask) && BarRangeOK(g_bar0_hi, g_bar0_lo) && !NearBarEnd(now);
    bool want[2], seen[2];
-   for(int h = 0; h < 2; h++) { want[h] = allowed && HuntWant(g_h[h]) && TrendOK(h, g_slope); seen[h] = false; }   // v18.73: กรองเทรนด์
+   for(int h = 0; h < 2; h++) { want[h] = allowed && HuntWant(g_h[h]); seen[h] = false; }
    for(int i = OrdersTotal() - 1; i >= 0; i--) {
       ulong t = OrderGetTicket(i);
       if(t == 0 || !IsOurOrder()) continue;
@@ -1470,13 +1457,12 @@ struct RTrade {
    int      reason;
    double   pnl;
    double   usd;
-   // v18.71: คอลัมน์วิเคราะห์ (CSV) — v18.72 ลบคอลัมน์ที่ไม่ได้ผล + เพิ่มระยะโยน
+   // v18.71: คอลัมน์วิเคราะห์ (CSV) — v18.72 ลบคอลัมน์ที่ไม่ได้ผล, v18.74 ลบระยะโยน
    double   spx;            // Bid ตอนเริ่มชุดล่า
    double   swing;          // พื้นของการโยน: SELL = Low ต่ำสุด / BUY = High สูงสุด ของ InpZ_Period แท่งปิดก่อนแท่งที่เข้า + แท่งที่เข้าถึงตอนเข้า (0 = ไม่มีข้อมูล)
    double   mid;            // ราคาเส้น REG ตอนเข้า (ที่ Bid)
    double   slope;          // ความชันเส้น REG (TF ของ Z) ตอนเข้า (ราคาต่อแท่ง)
    double   sig;            // ตัวหาร Z_reg (σ) ตอนเข้า (ราคา)
-   double   thr;            // ระยะโยนตอนถูกเกี่ยว (σ, −1 = คิดไม่ได้) — v18.72
    bool     h1ok;           // คิด Z H1 ได้
    double   h1z, h1s;       // Z_reg H1 ตอนเข้า / ความชันเส้น REG H1 (ราคาต่อแท่ง H1)
    bool     drawn_final;
@@ -1490,8 +1476,6 @@ datetime   g_rp_bar_t     = 0;
 double     g_rp_bhi = 0.0, g_rp_blo = 0.0;   // High / Low (Bid) ของแท่งปัจจุบันจาก tick ที่เล่นแล้ว
 datetime   g_rp_blk_bar   = 0;       // แท่งล่าสุดที่นับว่างดวาง Stop เพราะแท่งเล็ก
 int        g_rp_blk_n     = 0;       // จำนวนแท่งที่งดวาง Stop เพราะแท่งเล็ก (ขณะมีชุดล่ารอ Stop)
-datetime   g_rp_thr_bar   = 0;       // v18.73: แท่งล่าสุดที่นับว่างดวาง Stop เพราะกรองเทรนด์
-int        g_rp_thr_n     = 0;       // v18.73: จำนวนแท่งที่งดวาง Stop เพราะกรองเทรนด์
 bool       g_rp_sw_ok     = false;   // v18.72: Low ต่ำสุด / High สูงสุด ของ InpZ_Period แท่งปิดก่อนแท่งปัจจุบัน (แคชต่อแท่ง, CSV)
 double     g_rp_sw_lo = 0.0, g_rp_sw_hi = 0.0;
 ZCache     g_rp_zc;
@@ -1528,7 +1512,7 @@ void ReplayReset() {
    ArrayResize(g_ropen, 0);
    ArrayResize(g_rr, 0);
    g_rp_b = -1; g_rp_bar_t = 0; g_rp_zc.ok = false; g_rp_bhi = 0.0; g_rp_blo = 0.0; g_rp_blk_bar = 0; g_rp_blk_n = 0;
-   g_rp_thr_bar = 0; g_rp_thr_n = 0; g_rp_sw_ok = false; g_rp_sw_lo = 0.0; g_rp_sw_hi = 0.0;
+   g_rp_sw_ok = false; g_rp_sw_lo = 0.0; g_rp_sw_hi = 0.0;
    for(int h = 0; h < 2; h++) HuntClear(g_rh[h]);
    g_rp_hunt_seq = 0; g_rp_halts = 0;
    g_rp_spread_blk = false;
@@ -1668,7 +1652,6 @@ void ReplayOpen(int h, long msc, double price, double bid) {
    // v18.71: คอลัมน์วิเคราะห์ (ค่าตอนถูกเกี่ยว — ไม่ใช้ข้อมูลล่วงหน้า)
    g_rt[i].spx = g_rh[h].spx;
    g_rt[i].swing = ReplaySwing(side); g_rt[i].mid = g_rp_ctr; g_rt[i].slope = g_rp_slope; g_rt[i].sig = g_rp_sig;
-   g_rt[i].thr = ThrowSD(g_rh[h], side, g_rt[i].swing, g_rp_sig);
    double hz = 0.0, hs = 0.0;
    g_rt[i].h1ok = ReplayH1Z((datetime)(msc / 1000), bid, hz, hs);
    g_rt[i].h1z  = hz; g_rt[i].h1s = hs;
@@ -1769,9 +1752,7 @@ void ReplayTick(const MqlTick &tk) {
       }
       if(zok) HuntUpdate(g_rh[h], s, g_rp_zr, bid, ask, t, g_rp_hunt_seq, g_rp_zc);
       if(allowed && !bar_ok && HuntWant(g_rh[h]) && g_rp_blk_bar != g_rp_bar_t) { g_rp_blk_bar = g_rp_bar_t; g_rp_blk_n++; }
-      bool thr_ok = !HuntWant(g_rh[h]) || TrendOK(s, g_rp_slope);   // v18.73: กรองเทรนด์
-      if(allowed && bar_ok && !thr_ok && g_rp_thr_bar != g_rp_bar_t) { g_rp_thr_bar = g_rp_bar_t; g_rp_thr_n++; }
-      if(!(allowed && bar_ok && thr_ok && HuntWant(g_rh[h]))) { g_rh[h].on = false; continue; }
+      if(!(allowed && bar_ok && HuntWant(g_rh[h]))) { g_rh[h].on = false; continue; }
       double p = ND(HuntStopPx(g_rh[h], s)), sl = ND(HuntSLPx(g_rh[h], s)), tp = 0.0;
       if(!HuntStopValid(s, p, sl, bid, ask, stops)) continue;
       if(g_rh[h].on && !HuntNeedMove(g_rh[h], s, p, sl, tp, msc)) continue;
@@ -1964,7 +1945,6 @@ string ReplayStatsText() {
    if(!InpShowReplay) return "";
    string s = StringFormat("🧪 Replay %d วัน: %s", InpReplayDays, g_rp_status) + ReplayStats();
    if(InpMinBarRange_Pts > 0.0) s += StringFormat("\n   กรองแท่งเล็ก (< %.0f จุด): งดวาง Stop %d แท่ง (ขณะมีชุดล่ารอ Stop)", InpMinBarRange_Pts, g_rp_blk_n);
-   if(InpTrendFilter) s += StringFormat("\n   กรองเทรนด์ (เส้น REG ชันไปทางเดียวกับการโยน): งดวาง Stop %d แท่ง (ขณะมีชุดล่ารอ Stop)", g_rp_thr_n);
    if(g_rp_skip_n > 0) s += StringFormat("\n   ⚠️ ข้ามช่วงที่ดึง tick ไม่ได้ %d ช่วง (ล่าสุด %s)", g_rp_skip_n, g_rp_skip_txt);
    if(InpReplayCSV && g_rp_csv_rows >= 0) s += StringFormat("\n   📄 CSV: MQL5\\Files\\%s (%d ไม้)", ReplayCSVName(), g_rp_csv_rows);
    return s;
@@ -1979,7 +1959,7 @@ void ReplayWriteCSV(int done) {
    if(h == INVALID_HANDLE) { PrintFormat("⚠️ เขียนไฟล์ %s ไม่สำเร็จ (error %d)", fn, GetLastError()); return; }
    FileWriteString(h, "hunt_id,seq,side,time_in,stop_price,peak,price_in,lot,sl_init,sl_init_pts,exit_deadline,zreg_in,rung_z,rung_px,sl_rung_px,loss_count,sl_capped,bar_range_pts," +
                       "time_out,exit,hold_sec,pnl_pts,usd,profit_min_pts,profit_max_pts,profit_avg_pts,profit_max_sec,ext_n,chk_pnl_pts,shield_pts," +
-                      "hunt_start_px,swing20_px,reg_mid_in,h1_zreg_in,h1_slope_pts,m15_slope_pts,sd_reg_pts,throw_sd\r\n");
+                      "hunt_start_px,swing20_px,reg_mid_in,h1_zreg_in,h1_slope_pts,m15_slope_pts,sd_reg_pts\r\n");
    for(int i = 0; i < ArraySize(g_rt); i++) {
       if(!RDone(g_rt[i].reason)) continue;
       string ln = StringFormat("%d,%d,%s,%s,%s,%s,%s,%.2f,%s,%.0f,%s,%.3f,",
@@ -1996,10 +1976,10 @@ void ReplayWriteCSV(int done) {
                          PriceToPts(g_rt[i].mae), PriceToPts(g_rt[i].mfe), ProfitAvgPts(i), (int)((g_rt[i].mfe_msc - g_rt[i].msc_in) / 1000),
                          g_rt[i].ext, PriceToPts(g_rt[i].chk), (g_rt[i].ext > 0 ? PriceToPts(g_rt[i].dir * (g_rt[i].sl - g_rt[i].p_in)) : 0.0));
       // v18.71-72: คอลัมน์วิเคราะห์ (ช่องว่าง = ไม่มีข้อมูล)
-      ln += StringFormat("%s,%s,%s,%s,%s,%.1f,%.0f,%s\r\n",
+      ln += StringFormat("%s,%s,%s,%s,%s,%.1f,%.0f\r\n",
                          DoubleToString(g_rt[i].spx, _Digits), (g_rt[i].swing > 0.0 ? DoubleToString(g_rt[i].swing, _Digits) : ""), DoubleToString(g_rt[i].mid, _Digits),
                          (g_rt[i].h1ok ? DoubleToString(g_rt[i].h1z, 3) : ""), (g_rt[i].h1ok ? DoubleToString(PriceToPts(g_rt[i].h1s), 1) : ""),
-                         PriceToPts(g_rt[i].slope), PriceToPts(g_rt[i].sig), (g_rt[i].thr >= 0.0 ? DoubleToString(g_rt[i].thr, 2) : ""));
+                         PriceToPts(g_rt[i].slope), PriceToPts(g_rt[i].sig));
       FileWriteString(h, ln);
    }
    FileClose(h);
@@ -2357,7 +2337,6 @@ string HuntLine(int s) {
    if(g_h[s].rung < 0) return st + " | รอแตะขั้นแรก";
    st += StringFormat(" | 🪜 ขั้น Z %s (แตะ %s) → ขั้นถัดไป Z %s @ %s (ห่าง %.0f) | ยอดในขั้น %s | ยอดชุด %s", RungTxt(g_h[s]), DoubleToString(g_h[s].rpx, _Digits), NextTxt(g_h[s]),
                       DoubleToString(g_h[s].npx, _Digits), PriceToPts(MathAbs(g_h[s].npx - g_h[s].rpx)), DoubleToString(g_h[s].e, _Digits), DoubleToString(g_h[s].top, _Digits));
-   st += StringFormat(" | REG %s %+.0f/แท่ง%s", (g_slope >= 0.0 ? "↗" : "↘"), PriceToPts(g_slope), (TrendOK(s, g_slope) ? "" : " ⛔ ชันทางเดียวกับการโยน งดวาง Stop"));   // v18.73
    if(InpMaxRisk_Pts > 0.0 && g_h[s].armed && PriceToPts(MathAbs(HuntSLRaw(g_h[s], s) - HuntStopPx(g_h[s], s))) > InpMaxRisk_Pts + 0.5)
       st += StringFormat(" | ⚠️ SL ติดเพดาน %.0f (ขั้นถัดไปไกลกว่า)", InpMaxRisk_Pts);
    st += StringFormat(" | ไม้ชุดนี้ %d เสีย %d%s", g_h[s].fills, g_h[s].losses, (InpHuntMaxLosses > 0 ? StringFormat(" / %d", InpHuntMaxLosses) : ""));
@@ -2365,7 +2344,7 @@ string HuntLine(int s) {
    if(g_h[s].halt) return st + StringFormat(" | ⛔ หยุดชุด: เสีย %d ไม้ / ขาดทุนสะสม %.0f จุด (รอจบชุด Z_reg ≤ %.1f)", g_h[s].losses, PriceToPts(MathMax(0.0, -g_h[s].net)), InpHuntEndZ);
    if(g_h[s].tk != 0)      st += StringFormat(" | 📌 Stop %s SL %s", DoubleToString(g_h[s].op, _Digits), DoubleToString(g_h[s].osl, _Digits));
    else if(!g_h[s].armed)  st += " | ⏳ ขั้นนี้เข้าไม้แล้ว รอขั้นถัดไป";
-   else                    st += " | รอวาง Stop " + DoubleToString(HuntStopPx(g_h[s], s), _Digits) + " (ติดสเปรด / เวลา / ใกล้ตลาดพัก / แท่งเล็ก / เทรนด์ / วินาทีท้ายแท่ง / ราคาเลยจุด Stop)";
+   else                    st += " | รอวาง Stop " + DoubleToString(HuntStopPx(g_h[s], s), _Digits) + " (ติดสเปรด / เวลา / ใกล้ตลาดพัก / แท่งเล็ก / วินาทีท้ายแท่ง / ราคาเลยจุด Stop)";
    return st;
 }
 
@@ -2404,10 +2383,10 @@ void UpdateDashboard(int ts, datetime now) {
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    int pc[];
    CountPositions(pc);
-   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.73 (Z2.5) — REG (Z_reg, Magic %I64d) — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | กรองเทรนด์ %s | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | ไม้ขยายเวลา: กำไร > %.0f → โล่ %.0f +%.0f/แท่ง ออกเมื่อ Z กลับ %.1f | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
+   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.74 (Z2.5) — REG (Z_reg, Magic %I64d) — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | ไม้ขยายเวลา: กำไร > %.0f → โล่ %.0f +%.0f/แท่ง ออกเมื่อ Z กลับ %.1f | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
                              InpMagic,
                              InpHuntStartZ, InpRungStep_Z, InpRungMinGap_Pts,
-                             InpMinBarRange_Pts, (InpTrendFilter ? "เปิด" : "ปิด"), InpNoStopBarEnd_Sec,
+                             InpMinBarRange_Pts, InpNoStopBarEnd_Sec,
                              InpHuntEndZ, InpStopDist_Pts, InpSLBuffer_Pts, (InpMaxRisk_Pts > 0.0 ? DoubleToString(InpMaxRisk_Pts, 0) : "ไม่จำกัด"), NormalizeLot(InpLot),
                              InpExitMinutes, InpExitBeforeBreak_Sec, InpExtMinProfit_Pts, InpExtShieldStep_Pts, InpExtShieldBarStep_Pts, InpExtExitZ,
                              (InpHuntMaxLosses > 0 ? IntegerToString(InpHuntMaxLosses) : "ไม่จำกัด"),
