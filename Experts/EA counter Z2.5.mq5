@@ -1,9 +1,9 @@
 ﻿//+------------------------------------------------------------------+
 //|                                       Seven_Lines_Counter_EA.mq5 |
-//|      Z Rung-Ladder Stop EA for XAUUSD (v18.81, Z2.5, REG only)   |
+//|      Z Rung-Ladder Stop EA for XAUUSD (v18.82, Z2.5, REG only)   |
 //+------------------------------------------------------------------+
 //
-// 🎯 นิยามระบบ (EA counter Z2.5 v18.81 = Counter EA v18.66 + ไม้ขยายเวลาแบบใหม่ของ Seven_Lines v18.70 + เส้น REG บนกราฟ + FR | v18.71: ระบบเดียว REG — เอาระบบ SMA ออกทั้งหมด + CSV เพิ่มคอลัมน์วิเคราะห์ | v18.72: กรองระยะโยน < 4.5σ | v18.73: กรองเทรนด์ REG | v18.74: เอากรองเทรนด์ / ระยะโยนออกทั้งหมด | v18.75: กล่อง 2 ฝั่ง | v18.76: กล่องรับไม้ต่อจากชุดล่าที่ชน SL | v18.77: อายุกล่องอิงแท่ง M15 | v18.78: กันไม้ซ้อน + Lot ตามงบ + ไม้ขยายเวลาไล่ 1σ / TP 5× ขาดทุนในแท่ง / แบ่งครึ่ง (เอาออกด้วย Z 1.5 ออก) | v18.79: ไม้ขยายเวลาตามแท่ง (High / Low ใหม่) + โล่กันทุน, เอาโล่ไล่ / TP / แบ่งครึ่ง / Lot ตามงบออก | v18.80: โล่กันทุนตาม R + SL ตามแท่ง | v18.81: ไม้ขยายเวลาแบบ v18.66 (ครบ 60 นาที กำไร > 10,000 → +30 นาที สูงสุด 3 ครั้ง, โล่ +3,000 ต่อครั้ง) + ออกด้วย Z 1.0 — เอาของ v18.79-80 ออก)
+// 🎯 นิยามระบบ (EA counter Z2.5 v18.82 = Counter EA v18.66 + ไม้ขยายเวลาแบบใหม่ของ Seven_Lines v18.70 + เส้น REG บนกราฟ + FR | v18.71: ระบบเดียว REG — เอาระบบ SMA ออกทั้งหมด + CSV เพิ่มคอลัมน์วิเคราะห์ | v18.72: กรองระยะโยน < 4.5σ | v18.73: กรองเทรนด์ REG | v18.74: เอากรองเทรนด์ / ระยะโยนออกทั้งหมด | v18.75: กล่อง 2 ฝั่ง | v18.76: กล่องรับไม้ต่อจากชุดล่าที่ชน SL | v18.77: อายุกล่องอิงแท่ง M15 | v18.78: กันไม้ซ้อน + Lot ตามงบ + ไม้ขยายเวลาไล่ 1σ / TP 5× ขาดทุนในแท่ง / แบ่งครึ่ง (เอาออกด้วย Z 1.5 ออก) | v18.79: ไม้ขยายเวลาตามแท่ง (High / Low ใหม่) + โล่กันทุน, เอาโล่ไล่ / TP / แบ่งครึ่ง / Lot ตามงบออก | v18.80: โล่กันทุนตาม R + SL ตามแท่ง | v18.81: ไม้ขยายเวลาแบบ v18.66 (ครบ 60 นาที กำไร > 10,000 → +30 นาที สูงสุด 3 ครั้ง, โล่ +3,000 ต่อครั้ง) + ออกด้วย Z 1.0 — เอาของ v18.79-80 ออก | v18.82: TF H1, กล่องอายุ 5 นาที, SL = ขั้นถัดไปพอดี (ไม่มีระยะเผื่อ), ซ้อนไม้ได้ (เอากันไม้ซ้อนของ v18.78 ออก))
 //    Stop ขั้นบันไดทุก 0.1 Z_reg ไล่หลังยอด 500, SL = ขั้นถัดไป (เพดาน 10,000 จาก Stop) + กรองแท่ง ≥ 3,000, ตัดจบไม้ 60 นาทีหลังเข้า
 //    ครบ 60 นาที: กำไร > 10,000 = ไม้ขยายเวลา +30 นาที (สูงสุด 3 ครั้ง, โล่ +3,000 ต่อครั้ง, ออกเมื่อ Z ทิศกำไรเลย 1.0 แล้วกลับ)
 //    Magic ค่าเริ่มต้น 880200 (ไม่ชนกับ Seven_Lines_Counter_EA) ประวัติทุกเวอร์ชันอยู่ใน README.md
@@ -25,20 +25,19 @@
 //    - ขั้นใหม่ต้องเป็นยอดใหม่ของชุด: Bid เลยยอดสูงสุด (ฝั่งล่าง = ต่ำสุด) ตั้งแต่เริ่มชุด ทุกแท่ง → Stop ใหม่สูงกว่า Stop เดิมเสมอ
 //    - ราคาของขั้นถัดไปคำนวณตอนแตะขั้นแล้วล็อกไว้ (ขึ้นแท่งใหม่ไม่ขยับ) | ราคาเลยราคาที่ล็อกไว้ = นับเป็นขั้นถัดไปด้วย
 //    - นับขั้นเป็นค่า Z: ขั้นที่ใช้แล้วไม่ใช้ซ้ำ ขั้นถัดไปต้องสูงกว่าขั้นสูงสุดที่เคยแตะในชุดเสมอ
-//  • ในขั้น: Sell Stop = Bid สูงสุดตั้งแต่แตะขั้น − 500 (ไล่ตามยอดใหม่ภายในขั้น) | SL = ราคาขั้นถัดไป + 100 | ไม่มี TP
-//    - Buy กลับด้าน: Buy Stop = Ask ต่ำสุดตั้งแต่แตะขั้น + 500 | SL = ราคาขั้นถัดไป − 100
+//  • ในขั้น: Sell Stop = Bid สูงสุดตั้งแต่แตะขั้น − 500 (ไล่ตามยอดใหม่ภายในขั้น) | SL = ราคาขั้นถัดไปพอดี (v18.82 ไม่มีระยะเผื่อ: SELL ชน SL เมื่อ Ask ถึงขั้น ก่อน Bid แตะขั้น) | ไม่มี TP
+//    - Buy กลับด้าน: Buy Stop = Ask ต่ำสุดตั้งแต่แตะขั้น + 500 | SL = ราคาขั้นถัดไปพอดี
 //    - เพดาน SL (v18.50, v18.61 = 10,000): SL ห่างราคา Stop ไม่เกิน 10,000 จุด (ขั้นถัดไปไกลกว่านั้น → SL = Stop ± 10,000 เลื่อนตาม Stop ขณะรอ, เข้าแล้วคงที่)
 //      ชน SL ที่เพดานก่อนราคาถึงขั้นถัดไป → ขั้นนั้นใช้แล้ว รอขั้น Z ถัดไปจริง
 //    - Stop เลื่อนเมื่อยอดเลื่อน ≥ 50 จุด ไม่ถี่กว่า 1 ครั้ง / วินาที
 //  • ขั้นละไม่เกิน 1 ไม้: ถูกเกี่ยวแล้วรอขั้นถัดไป | ถึงขั้นถัดไปโดย Stop ยังไม่ถูกเกี่ยว = ย้าย Stop ขึ้นขั้นใหม่ (ไม่นับเป็นไม้เสีย)
-//  • กันไม้ซ้อน (v18.78): ฝั่งไหนยังถือไม้ของชุดล่า (ทุกชุด ไม่นับไม้กล่อง) → ฝั่งนั้นไม่วาง Stop (ใบที่ค้างถูกลบ) จนกว่าไม้นั้นปิด
-//    ขั้น / ยอดในขั้นยังนับต่อ → ไม้เดิมปิดแล้วขั้นยังไม่ถูกเกี่ยว = วาง Stop ต่อทันที (ยอดในขั้น ∓ 500)
+//  • ซ้อนไม้ได้ (v18.82 เอากันไม้ซ้อนของ v18.78 ออก): ถือไม้ล่าอยู่ก็วาง Stop ขั้นใหม่ได้ตามปกติ
 //  • ไม้ปิดขาดทุน (ชน SL หรือตัดจบตามเวลาแล้วขาดทุน) = นับไม้เสียของชุด | หยุดชุดเมื่อเสียครบ N ไม้ / ขาดทุนสะสม ≥ X (0 = ไม่จำกัด)
 //  • จบชุดล่า: Z_reg กลับมา ≤ 2.0 (v18.61, เดิม 1.0) → ลบ Stop ที่รอ + ล้างขั้น / ไม้เสีย (ไม้ที่ถืออยู่ถือต่อจนชน SL / ครบเวลา)
 //  • Lot 0.01 ทุกไม้ (v18.79 เอา Lot ตามงบ / แบ่งครึ่งของ v18.78 ออก) | สเปรดเกิน 400 → ลบ Stop ชั่วคราว (ยอดยังจดต่อ, วางคืนเมื่อสเปรด ≤ 80%)
 //  • ช่วงห้ามเข้าหลังตลาดเปิด / ก่อนตลาดปิดสัปดาห์ / 60 วินาทีก่อนตลาดพัก (รายวัน) / ระหว่างตลาดพัก → ไม่มี Stop
-//  • กรองแท่ง (v18.30): แท่ง M15 ที่กำลังวิ่งกว้าง (High − Low) < 3,000 จุด (v18.61, เดิม 10,000) → งดวาง Stop (ขั้น / ยอดยังนับต่อ) ถึงเกณฑ์แล้วผ่านทั้งแท่ง
-//  • งดวาง Stop 2 วินาทีสุดท้ายของแท่ง M15 (v18.50)
+//  • กรองแท่ง (v18.30): แท่ง (TF ของ Z) ที่กำลังวิ่งกว้าง (High − Low) < 3,000 จุด (v18.61, เดิม 10,000) → งดวาง Stop (ขั้น / ยอดยังนับต่อ) ถึงเกณฑ์แล้วผ่านทั้งแท่ง
+//  • งดวาง Stop 2 วินาทีสุดท้ายของแท่ง (TF ของ Z) (v18.50)
 //  • v18.72-74: ไม่มีกรองระยะโยน / กรองเทรนด์ (v18.72 ใช้ระยะโยน < 4.5σ, v18.73 ใช้ทิศเส้น REG — Replay 180 วัน ช่วงข้อมูลที่ไม่เคยใช้ยังขาดทุนทั้งคู่ → v18.74 เอาออก)
 //
 // ⏱️ ตัดจบไม้ตามเวลา + ไม้ขยายเวลาแบบ v18.66 + ออกด้วย Z 1.0 (v18.81, ทุกไม้ ทั้งชุดล่าและกล่อง, ไม่มี TP)
@@ -59,23 +58,23 @@
 //  • ปิดทุกไม้ + ลบออเดอร์ 30 นาทีก่อนตลาดปิดสัปดาห์ (เหมือนเดิม)
 //
 // 📦 กล่อง 2 ฝั่ง (v18.75, v18.76 = รับไม้ต่อจากชุดล่า): ชุดล่าสวนผิดทางจนชน SL → ไม้ถัดไปส่งให้กล่องทำงานแทน
-//  • เตรียมกล่อง: ทุกครั้งที่แท่ง M15 ปิด ไม้ของชุดล่าที่ยังถืออยู่ (ไม่ใช่ไม้ขยายเวลา) = เตรียมกล่องไว้ที่ราคา SL ของไม้นั้น
+//  • เตรียมกล่อง: ทุกครั้งที่แท่ง (TF ของ Z) ปิด ไม้ของชุดล่าที่ยังถืออยู่ (ไม่ใช่ไม้ขยายเวลา) = เตรียมกล่องไว้ที่ราคา SL ของไม้นั้น
 //    - ไม้นั้นชน SL → เปิดกล่อง: จุดกลาง = ราคา SL นั้น | Buy Stop = กลาง + 2,000 / Sell Stop = กลาง − 2,000 | SL = ราคา Stop ของอีกฝั่ง (ห่าง 4,000)
 //    - ไม้นั้นปิดแบบอื่น (ครบเวลา / ก่อนตลาดพัก / ปิดสัปดาห์) หรือกลายเป็นไม้ขยายเวลา → ยกเลิกการเตรียม
 //    - หลายไม้ถูกเตรียมพร้อมกัน → ไม้ไหนชน SL ก่อนได้กล่อง | ทีละ 1 กล่อง (มีกล่องทำงานอยู่ → ไม้ที่ชน SL ไม่เปิดกล่องใหม่)
 //    - ไม้ที่เข้าและปิดภายในแท่งเดียวกัน (ไม่ได้ถือข้ามแท่งปิด) = ไม่เตรียมกล่อง | ไม่ใช้เงื่อนไข |Z| ของแท่งปิด (v18.75) แล้ว
-//  • อายุกล่อง (v18.77) อิงเวลาแท่ง M15 ไม่จับเวลาเอง: ไม่มีฝั่งไหนถูกเกี่ยวจนแท่ง M15 ที่เปิดกล่องปิด → ลบทั้ง 2 ใบ กล่องจบ
-//    เช่น เปิดกล่อง 10:07 → ลบตอน 10:15 | เปิด 10:14:50 → เหลือ 10 วินาที
+//  • อายุกล่อง (v18.82) 5 นาทีนับจากเปิดกล่อง (ไม้ล่าชน SL): ไม่มีฝั่งไหนถูกเกี่ยวภายในเวลานี้ → ลบทั้ง 2 ใบ กล่องจบ
+//    เช่น ชน SL 10:07:20 → ลบตอน 10:12:20 (v18.77-81 = จนแท่ง M15 ที่เปิดกล่องปิด)
 //  • ฝั่งแรกถูกเกี่ยว → Stop อีกฝั่งคาไว้ (= จุด SL ของไม้แรก → ชน SL แล้วกลับฝั่งทันที)
 //    - ไม้แรกปิดแบบไม่ชน SL (ครบเวลา / ก่อนตลาดพัก / ปิดสัปดาห์) หรือกลายเป็นไม้ขยายเวลา → ลบ Stop อีกฝั่ง
 //  • ไม้ของกล่องใช้กติกาตัดจบ 60 นาที + ไม้ขยายเวลาเหมือนไม้ล่า | Lot เดียวกับชุดล่า | Magic = InpMagic + 1 (880201) | คอมเมนต์ "BOX<เลขกล่อง>-S / B"
 //  • ระหว่างกล่องทำงาน (มี Stop รอ / ไม้ของกล่องถืออยู่) → งดล่าทั้ง 2 ฝั่ง (ลบ Stop ที่รอ + จบชุดล่า) | กล่องจบ → กลับมาล่า (ไม้ขยายเวลาที่ค้างยังงดล่าตามเดิม)
 //  • ตัวกรอง: สเปรด / ตลาดพัก / 60 นาทีหลังเปิด-ก่อนปิดสัปดาห์ / ระยะขั้นต่ำของโบรก (ไม่ใช้กรองแท่ง ≥ 3,000 และ 2 วิท้ายแท่ง)
-//    - ติดตัวกรองตอนเปิดกล่อง → รอวางด้วยจุดกลางเดิม (ภายในแท่งเดิม) | ราคาเลยจุด Stop ก่อนวาง → ยกเลิกกล่อง | ยังไม่มีฝั่งไหนถูกเกี่ยวแล้วเข้าช่วงห้ามเวลา → ลบ
+//    - ติดตัวกรองตอนเปิดกล่อง → รอวางด้วยจุดกลางเดิม (ภายในอายุกล่อง) | ราคาเลยจุด Stop ก่อนวาง → ยกเลิกกล่อง | ยังไม่มีฝั่งไหนถูกเกี่ยวแล้วเข้าช่วงห้ามเวลา → ลบ
 //  • รีสตาร์ท EA: สถานะกล่อง / การเตรียมไม่ได้เก็บ → Stop ของกล่องที่ค้างถูกลบ (ไม้ที่ถือ ถือต่อด้วยกติกาตัดจบ / ขยายเวลา, เตรียมใหม่เมื่อแท่งถัดไปปิด)
 //  • Tick Replay จำลองด้วย (สรุปแยกบรรทัด "กล่อง") แต่ไม่บันทึกลง CSV
 //
-//  • ป้ายไม้จำลองบนกราฟ: ข้อความเฉพาะไม้สุดท้ายของแท่ง M15 นั้น + สรุป (แท่งนี้ N ไม้ รวม $x) | ลูกศร / เส้นของทุกไม้ยังอยู่ (ชี้ดูรายละเอียด)
+//  • ป้ายไม้จำลองบนกราฟ: ข้อความเฉพาะไม้สุดท้ายของแท่ง (TF ของ Z) นั้น + สรุป (แท่งนี้ N ไม้ รวม $x) | ลูกศร / เส้นของทุกไม้ยังอยู่ (ชี้ดูรายละเอียด)
 //
 // 🟦 แถบช่วงเวลา H1 (v18.60, แสดงผลอย่างเดียว): ช่วงที่ราคาทำให้ Z_reg ของ H1 (20 แท่ง H1) ถึง ±2.5
 //  • v18.63: บีบเหลือเฉพาะแท่ง M15 ที่ High (Z+) / Low (Z−) ถึงเกณฑ์ (ราคาเกณฑ์ของชั่วโมงคงที่ทั้งชั่วโมง) เช่น แตะ 20:32 → แถบ 20:30–20:45
@@ -92,8 +91,8 @@
 // ⏱️ ความถี่: ทุก tick = Z สด / ยอด / ตัดจบตามเวลา / ซิงก์ Stop | ทุก 200 ms (Timer) = เหมือนกัน + ปิดสัปดาห์ | ทุก 1 วินาที = แสดงผล + Tick Replay
 //
 #property copyright   "Commander's Quant System"
-#property version     "18.81"
-#property description "ระบบ REG (Z_reg) Stop ขั้นบันได Z: ทุก 0.1 Z (เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไป + 100 (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ครบ 60 นาที: กำไร > 10,000 = ไม้ขยายเวลา +30 นาที (ครั้งถัดไปกำไรต้องมากกว่าครั้งก่อน, สูงสุด 3 ครั้ง, โล่ +3,000 / +6,000 / +9,000, ออกเมื่อ Z ทิศกำไรเลย 1.0 แล้วกลับ, งดล่า + กล่อง) ไม่งั้นตัดจบ, ถือไม้ล่าอยู่ = ไม่วางขั้นใหม่ + กล่อง 2 ฝั่ง (ไม้ล่าที่ถือข้ามแท่งปิดชน SL → Stop ± 2,000 จาก SL นั้น, SL = Stop อีกฝั่ง) สำหรับ XAUUSD (บัญชี Hedging)"
+#property version     "18.82"
+#property description "ระบบ REG (Z_reg) Stop ขั้นบันได Z: ทุก 0.1 Z (เริ่ม 2.5, แท่ง ≥ 3,000) วาง Stop สวนกลับไล่หลังยอด 500 จุด, SL = ขั้นถัดไปพอดี (เพดาน 10,000), ชน SL = ขั้นถัดไปทำงานต่อ + นับไม้เสีย, ครบ 60 นาที: กำไร > 10,000 = ไม้ขยายเวลา +30 นาที (ครั้งถัดไปกำไรต้องมากกว่าครั้งก่อน, สูงสุด 3 ครั้ง, โล่ +3,000 / +6,000 / +9,000, ออกเมื่อ Z ทิศกำไรเลย 1.0 แล้วกลับ, งดล่า + กล่อง) ไม่งั้นตัดจบ, ซ้อนไม้ได้ + กล่อง 2 ฝั่ง (ไม้ล่าที่ถือข้ามแท่งปิดชน SL → Stop ± 2,000 จาก SL นั้น, SL = Stop อีกฝั่ง, อายุ 5 นาที) สำหรับ XAUUSD (บัญชี Hedging)"
 
 #include <Trade\Trade.mqh>
 
@@ -101,7 +100,7 @@
 // 🎛️ INPUT PARAMETERS
 //====================================================================
 input group "=== 1. Z-Score ==="
-input ENUM_TIMEFRAMES InpZ_Timeframe       = PERIOD_M15; // Timeframe ที่ใช้คำนวณ Z
+input ENUM_TIMEFRAMES InpZ_Timeframe       = PERIOD_H1;  // Timeframe ที่ใช้คำนวณ Z (v18.82 ค่าเริ่มต้น H1)
 input int             InpZ_Period          = 20;         // จำนวนแท่งของเส้นถดถอย / StdDev
 input double          InpSigmaFloorMult    = 0.50;       // ตัวหาร Z_reg ต้องไม่น้อยกว่า ค่านี้ × StdDev ของการเปลี่ยนแปลงราคาต่อแท่ง
 
@@ -113,7 +112,6 @@ input double          InpRungMinGap_Pts    = 500.0;      // ขั้นต้�
 input double          InpMaxRisk_Pts       = 10000.0;    // เพดาน SL: SL ห่างราคา Stop ไม่เกินกี่จุด (ขั้นถัดไปไกลกว่านี้ → SL = Stop ± ค่านี้, 0 = ไม่จำกัด)
 input double          InpMinBarRange_Pts   = 3000.0;     // วาง Stop ได้เมื่อแท่ง (TF ของ Z) ที่กำลังวิ่งกว้าง High − Low ≥ กี่จุด (0 = ไม่กรอง)
 input double          InpStopDist_Pts      = 500.0;      // Stop ห่างจากยอดในขั้นกี่จุด (ไล่ตามยอดใหม่ภายในขั้น, ราคาหันกลับเท่านี้ = เข้า)
-input double          InpSLBuffer_Pts      = 100.0;      // SL = ราคาขั้นถัดไป + ค่านี้ (Sell, Buy กลับด้าน) — เผื่อสเปรด ให้ Bid แตะขั้นถัดไปก่อน SL ชน
 input double          InpLot               = 0.01;       // Lot ทุกไม้ (v18.79: เอา Lot ตามงบ / แบ่งครึ่งออก)
 input int             InpNoStopBarEnd_Sec  = 2;          // งดวาง Stop ช่วงกี่วินาทีสุดท้ายของแท่ง (TF ของ Z) (0 = ไม่งด)
 input double          InpStopModStep_Pts   = 50.0;       // ขยับ Stop บนโบรกเมื่อราคาที่ควรเป็นเลื่อน ≥ กี่จุด
@@ -125,9 +123,10 @@ input string          InpOrderComment      = "7L-CNT";   // คอมเมน�
 input group "=== 2b. กล่อง 2 ฝั่ง (v18.75-76) ==="
 input bool            InpBoxOn             = true;       // กล่อง 2 ฝั่ง: ไม้ล่าที่ถือข้ามแท่งปิดชน SL → วาง Buy Stop / Sell Stop รอบ SL นั้น (SL = Stop อีกฝั่ง) + งดล่าจนกล่องจบ
 input double          InpBoxDist_Pts       = 2000.0;     // กล่อง: Stop ห่างจุดกลาง (ราคา SL ของไม้ล่าที่ชน) ฝั่งละกี่จุด
+input int             InpBoxLife_Min       = 5;          // v18.82 กล่อง: อายุกี่นาทีนับจากเปิดกล่อง (ยังไม่มีฝั่งไหนถูกเกี่ยว → ลบทั้ง 2 ใบ)
 
 input group "=== 3. ตัดจบไม้ตามเวลา + ไม้ขยายเวลา (v18.66) + ออกด้วย Z + หยุดชุด ==="
-input ENUM_TIMEFRAMES InpExit_Timeframe    = PERIOD_M15; // TF ที่จัดกลุ่มป้ายไม้บนกราฟ (ป้ายข้อความเฉพาะไม้สุดท้ายของแท่ง)
+input ENUM_TIMEFRAMES InpExit_Timeframe    = PERIOD_H1;  // TF ที่จัดกลุ่มป้ายไม้บนกราฟ (ป้ายข้อความเฉพาะไม้สุดท้ายของแท่ง)
 input int             InpExitMinutes       = 60;         // ถือครบกี่นาทีนับจากเวลาเข้า → เช็คกำไร: > InpExtMinProfit_Pts = ขยายเวลา ไม่งั้นตัดจบ (เข้า 10:07 → เช็ค 11:07)
 input int             InpExitBeforeBreak_Sec = 60;       // ตลาดพักมาก่อนครบเวลา → ตัดจบก่อนพักกี่วินาที (ช่วงนี้ไม่มี Stop ด้วย)
 input double          InpExtMinProfit_Pts  = 10000.0;    // v18.81 ขยายเวลา: ครบเวลาแล้วกำไร > กี่จุด = ขยายครั้งแรก (ครั้งถัดไป: กำไรต้องมากกว่าตอนเช็คครั้งก่อน)
@@ -157,9 +156,9 @@ input double          InpBarZOffset_Pts    = 300.0;      // ระยะห่�
 input bool            InpShowRegLine       = true;       // แสดงเส้น REG (ค่าเส้นถดถอย 20 แท่ง, TF ของ Z) บนกราฟ ทั้งอดีตและปัจจุบัน (แสดงผลอย่างเดียว)
 input int             InpMidLineBars       = 500;        // เส้น REG: ย้อนหลังกี่แท่ง (TF ของ Z, 1-5000)
 input bool            InpShowReplay        = true;       // Tick Replay: จำลองไม้ย้อนหลังจาก tick จริง
-input int             InpReplayDays        = 10;         // Tick Replay: ย้อนหลังกี่วัน (1-180)
+input int             InpReplayDays        = 30;         // Tick Replay: ย้อนหลังกี่วัน (1-180)
 input bool            InpReplayCSV         = false;      // Tick Replay: บันทึกไม้ลง CSV (MQL5/Files) — ค่าเริ่มต้นปิด (v18.64)
-input bool            InpShowH1Band        = true;       // แถบช่วงเวลา H1: แท่ง M15 ที่ราคาทำให้ Z_reg ของ H1 ถึง ±เกณฑ์ (แสดงผลอย่างเดียว)
+input bool            InpShowH1Band        = false;      // แถบช่วงเวลา H1: แท่ง M15 ที่ราคาทำให้ Z_reg ของ H1 ถึง ±เกณฑ์ (แสดงผลอย่างเดียว, v18.82 ปิดเป็นค่าเริ่มต้น: Z บน H1 ซ้ำกับป้าย Z บนแท่ง)
 input double          InpH1BandZ           = 2.5;        // แถบ H1: เกณฑ์ |Z| (ดูที่ High = Z+ / Low = Z−)
 input int             InpH1BandDays        = 30;         // แถบ H1: ย้อนหลังกี่วัน (1-120)
 
@@ -294,7 +293,6 @@ double    g_bar0_fr      = 0.0;   // FR ของแท่งปัจจุบ�
 
 // --- ชุดล่า + Stop (EA จริง) ---
 Hunt      g_h[2];                   // ชุดล่า index = ฝั่ง (0 SELL / 1 BUY)
-bool      g_hold[2];                // v18.78 ฝั่งนี้มีไม้ของชุดล่าถืออยู่ → ยังไม่วาง Stop ขั้นใหม่ (กันไม้ซ้อน)
 int       g_hunt_seq     = 0;       // เลขชุดล่าล่าสุด
 bool      g_spread_blk   = false; // สเปรดกว้าง → ลบ Stop ชั่วคราว
 datetime  g_del_retry    = 0;
@@ -617,7 +615,7 @@ void HuntAddPnl(Hunt &H, double diff) {
 
 // ราคา Stop / SL ที่ควรเป็นตอนนี้: Stop = ยอดในขั้น ∓ ระยะ Stop | SL = ราคาขั้นถัดไป ± กันชน (ห่าง Stop ไม่เกินเพดาน)
 double HuntStopPx(const Hunt &H, int side) { return H.e   - SideG(side) * PtsToPrice(InpStopDist_Pts); }
-double HuntSLRaw(const Hunt &H, int side)  { return H.npx + SideG(side) * PtsToPrice(InpSLBuffer_Pts); }
+double HuntSLRaw(const Hunt &H, int side)  { return H.npx; }   // v18.82 SL = ราคาขั้นถัดไปพอดี (ไม่มีระยะเผื่อ)
 // SL ห่างราคา Stop ไม่เกินเพดาน InpMaxRisk_Pts (0 = ไม่จำกัด)
 double HuntSLPx(const Hunt &H, int side) {
    double sl = HuntSLRaw(H, side);
@@ -683,8 +681,8 @@ void BoxStart(Box &B, datetime t, const BoxArm &a, int &seq) {
    B.mid = mid;
    B.bp = ND(mid + PtsToPrice(InpBoxDist_Pts)); B.sp = ND(mid - PtsToPrice(InpBoxDist_Pts));
 }
-// v18.77 อายุกล่อง: Stop ที่ยังไม่ถูกเกี่ยวหมดอายุตอนแท่ง (TF ของ Z) ที่เปิดกล่องปิด — อิงเวลาแท่ง ไม่จับเวลาเอง
-datetime BoxExpiry(const Box &B) { return BarStartOf(B.t0) + (datetime)PeriodSeconds(InpZ_Timeframe); }
+// v18.82 อายุกล่อง: Stop ที่ยังไม่ถูกเกี่ยวหมดอายุ InpBoxLife_Min นาทีหลังเปิดกล่อง (ไม้ล่าชน SL)
+datetime BoxExpiry(const Box &B) { return B.t0 + (datetime)((long)InpBoxLife_Min * 60); }
 void ArmRemove(BoxArm &a[], int k) {
    int n = ArraySize(a);
    for(int j = k; j < n - 1; j++) a[j] = a[j + 1];
@@ -988,16 +986,6 @@ bool ExtPausedLive() {
    return false;
 }
 
-// v18.78 กันไม้ซ้อน: ฝั่ง s มีไม้ของชุดล่า (Magic ชุดล่า ทุกชุด ไม่นับไม้กล่อง) ถืออยู่ไหม → ยังไม่วาง Stop ขั้นใหม่จนกว่าไม้นั้นปิด
-bool HuntHoldLive(int s) {
-   for(int i = PositionsTotal() - 1; i >= 0; i--) {
-      ulong t = PositionGetTicket(i);
-      if(t == 0 || PositionGetInteger(POSITION_MAGIC) != InpMagic || PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
-      if(((PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? 1 : 0) == s) return true;
-   }
-   return false;
-}
-
 void HuntLiveSync(datetime now, int ts, long now_msc, double bid, double ask) {
    if(!g_z_valid) return;
    bool pause = ExtPausedLive() || g_box.active;   // มีไม้ขยายเวลา / กล่อง 2 ฝั่งทำงาน (v18.75) → จบทุกชุด + ไม่วาง Stop (ใบที่รอถูกลบในลูปด้านล่าง)
@@ -1014,7 +1002,7 @@ void HuntLiveSync(datetime now, int ts, long now_msc, double bid, double ask) {
    }
    bool allowed = !pause && (ts == TS_OPEN) && !NearBreak(now) && TradeAllowed() && !SpreadBlocked(g_spread_blk, bid, ask) && BarRangeOK(g_bar0_hi, g_bar0_lo) && !NearBarEnd(now);
    bool want[2], seen[2];
-   for(int h = 0; h < 2; h++) { g_hold[h] = HuntHoldLive(h); want[h] = allowed && HuntWant(g_h[h]) && !g_hold[h]; seen[h] = false; }   // v18.78 ถือไม้ล่าอยู่ = ไม่วาง (ใบที่ค้างถูกลบ)
+   for(int h = 0; h < 2; h++) { want[h] = allowed && HuntWant(g_h[h]); seen[h] = false; }   // v18.82 ซ้อนไม้ได้
    for(int i = OrdersTotal() - 1; i >= 0; i--) {
       ulong t = OrderGetTicket(i);
       if(t == 0 || !IsOurOrder()) continue;
@@ -1219,9 +1207,9 @@ void BoxLiveStep(datetime now, int ts, long now_msc, double bid, double ask, boo
       bool tok  = (ts == TS_OPEN) && !NearBreak(now);
       bool anyp = (g_box.tk[0] != 0 || g_box.tk[1] != 0);
       bool expd = (now >= BoxExpiry(g_box));
-      if(expd || xp || (anyp && !tok)) {   // แท่งที่เปิดกล่องปิด / มีไม้ขยายเวลา (v18.79) / เข้าช่วงห้ามเวลา โดยยังไม่มีฝั่งไหนถูกเกี่ยว → ลบทั้ง 2 ใบ
+      if(expd || xp || (anyp && !tok)) {   // ครบอายุกล่อง (v18.82) / มีไม้ขยายเวลา (v18.79) / เข้าช่วงห้ามเวลา โดยยังไม่มีฝั่งไหนถูกเกี่ยว → ลบทั้ง 2 ใบ
          BoxCancelLive(0); BoxCancelLive(1);
-         if(BoxDone(g_box)) { g_last_status = StringFormat("📦 กล่อง %d: ไม่ถูกเกี่ยว%s → ลบ Stop", g_box.id, (expd ? "ภายในแท่ง" : xp ? " (มีไม้ขยายเวลา → งดกล่อง)" : " (เข้าช่วงห้ามเวลา)")); Print(g_last_status); }
+         if(BoxDone(g_box)) { g_last_status = StringFormat("📦 กล่อง %d: ไม่ถูกเกี่ยว%s → ลบ Stop", g_box.id, (expd ? StringFormat("ภายใน %d นาที", InpBoxLife_Min) : xp ? " (มีไม้ขยายเวลา → งดกล่อง)" : " (เข้าช่วงห้ามเวลา)")); Print(g_last_status); }
       }
       else if(tok && TradeAllowed() && now_msc >= g_box.next_try && !SpreadBlocked(g_spread_blk, bid, ask)) {
          double stops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
@@ -1718,8 +1706,8 @@ void DrawHunt() {
       if(g_h[s].tk == 0) { ObjectDelete(0, ns); ObjectDelete(0, nl); continue; }
       SetLevelLine(ns, t0, t1, g_h[s].op, clr, STYLE_SOLID, 2, StringFormat("%s STOP @ %s (ห่างยอด %.0f จุด) | ไม้ที่ %d ของชุด %d ขั้น Z %s", SideTxt(s), DoubleToString(g_h[s].op, _Digits),
                                                                      PriceToPts(MathAbs(g_h[s].e - g_h[s].op)), g_h[s].fills + 1, g_h[s].id, RungTxt(g_h[s])));
-      SetLevelLine(nl, t0, t1, g_h[s].osl, clr, STYLE_DASH, 1, StringFormat("SL ของ %s STOP @ %s (ขั้นถัดไป Z %s %s %.0f, เพดานห่าง Stop %.0f)", SideTxt(s), DoubleToString(g_h[s].osl, _Digits),
-                                                                                   NextTxt(g_h[s]), (s == 0 ? "+" : "−"), InpSLBuffer_Pts, InpMaxRisk_Pts));
+      SetLevelLine(nl, t0, t1, g_h[s].osl, clr, STYLE_DASH, 1, StringFormat("SL ของ %s STOP @ %s (ขั้นถัดไป Z %s พอดี, เพดานห่าง Stop %.0f)", SideTxt(s), DoubleToString(g_h[s].osl, _Digits),
+                                                                                   NextTxt(g_h[s]), InpMaxRisk_Pts));
    }
 }
 
@@ -1794,9 +1782,6 @@ BoxArm     g_rbarm[];                // v18.76 การเตรียมกล
 int        g_rp_box_seq   = 0;       // กล่องที่เปิด
 int        g_rp_box_nf    = 0;       // กล่องที่ไม่ถูกเกี่ยวเลย (รวมข้ามแท่ง)
 int        g_rp_box_2sl   = 0;       // กล่องที่ชน SL ทั้ง 2 ฝั่ง
-int        g_rp_stk_n     = 0;       // v18.78 ขั้นที่ถูกกันไม้ซ้อน (ฝั่งนั้นถือไม้ล่าอยู่ตอนขั้นทำงาน)
-int        g_rp_stk_id[2];           // ชุด / ขั้นล่าสุดที่นับแล้ว (ต่อฝั่ง)
-int        g_rp_stk_rung[2];
 int        g_rp_hunt_seq  = 0;
 int        g_rp_halts     = 0;       // ชุดล่าที่ถูกหยุดเพราะขาดทุนสะสมถึงเกณฑ์
 bool       g_rp_spread_blk = false;
@@ -1833,7 +1818,6 @@ void ReplayReset() {
    for(int h = 0; h < 2; h++) HuntClear(g_rh[h]);
    g_rp_hunt_seq = 0; g_rp_halts = 0;
    BoxClear(g_rb); g_rp_box_seq = 0; g_rp_box_nf = 0; g_rp_box_2sl = 0; ArrayResize(g_rbarm, 0);
-   g_rp_stk_n = 0; for(int h = 0; h < 2; h++) { g_rp_stk_id[h] = 0; g_rp_stk_rung[h] = -1; }
    g_rp_spread_blk = false;
    g_rp_csv_rows = -1;
    g_rp_bid = 0.0; g_rp_ask = 0.0; g_rp_zr = 0.0; g_rp_ctr = 0.0; g_rp_sig = 0.0; g_rp_slope = 0.0;
@@ -1946,12 +1930,6 @@ bool ReplayH1Z(datetime t, double price, double &z, double &slope) {
 
 bool RDone(int r) { return (r == RX_SL || r == RX_TIME || r == RX_WEEK || r == RX_SHIELD || r == RX_ZEXIT); }
 
-// v18.78 กันไม้ซ้อน (จำลอง): ฝั่ง s มีไม้ของชุดล่า (ไม่นับไม้กล่อง) ถืออยู่ไหม
-bool ReplayHold(int s) {
-   for(int k = 0; k < ArraySize(g_ropen); k++) { int i = g_ropen[k]; if(g_rt[i].box == 0 && g_rt[i].side == s && g_rt[i].reason == RX_OPEN) return true; }
-   return false;
-}
-
 // ปิดไม้จำลอง (index ใน g_rt)
 void ReplayClose(int i, long msc_out, double price, int reason) {
    if(i < 0 || g_rt[i].reason != RX_OPEN) return;
@@ -2052,7 +2030,7 @@ void ReplayBoxTick(long msc, datetime t, double bid, double ask, double stops) {
       if(g_rb.st[s] == BOX_WAIT && (s == 0 ? bid <= g_rb.sp : ask >= g_rb.bp)) ReplayOpenBox(s, msc, (s == 0) ? bid : ask);
    if(!BoxAnyFill(g_rb)) {
       bool tok = (GetTimeStateAt(t) == TS_OPEN) && !NearBreak(t);
-      if(xp || t >= BoxExpiry(g_rb) || (g_rb.placed && !tok)) { g_rb.st[0] = BOX_CXL; g_rb.st[1] = BOX_CXL; }   // มีไม้ขยายเวลา / แท่งที่เปิดกล่องปิด / ช่วงห้ามเวลา → ลบ
+      if(xp || t >= BoxExpiry(g_rb) || (g_rb.placed && !tok)) { g_rb.st[0] = BOX_CXL; g_rb.st[1] = BOX_CXL; }   // มีไม้ขยายเวลา / ครบอายุกล่อง / ช่วงห้ามเวลา → ลบ
       else if(!g_rb.placed && tok && !SpreadBlocked(g_rp_spread_blk, bid, ask)) {
          if(BoxPassed(g_rb, bid, ask)) { g_rb.st[0] = BOX_CXL; g_rb.st[1] = BOX_CXL; }   // ราคาเลยจุด Stop ก่อนวาง → ยกเลิกกล่อง
          else if(BoxValid(g_rb, 0, bid, ask, stops) && BoxValid(g_rb, 1, bid, ask, stops)) { g_rb.placed = true; }
@@ -2167,9 +2145,7 @@ void ReplayTick(const MqlTick &tk) {
       }
       if(zok) HuntUpdate(g_rh[h], s, g_rp_zr, bid, ask, t, g_rp_hunt_seq, g_rp_zc);
       if(allowed && !bar_ok && HuntWant(g_rh[h]) && g_rp_blk_bar != g_rp_bar_t) { g_rp_blk_bar = g_rp_bar_t; g_rp_blk_n++; }
-      bool hold = ReplayHold(s);   // v18.78 กันไม้ซ้อน: ถือไม้ล่าฝั่งนี้อยู่ = ยังไม่วาง Stop ขั้นใหม่
-      if(hold && HuntWant(g_rh[h]) && (g_rp_stk_id[h] != g_rh[h].id || g_rp_stk_rung[h] != g_rh[h].rung)) { g_rp_stk_id[h] = g_rh[h].id; g_rp_stk_rung[h] = g_rh[h].rung; g_rp_stk_n++; }
-      if(!(allowed && bar_ok && HuntWant(g_rh[h]) && !hold)) { g_rh[h].on = false; continue; }
+      if(!(allowed && bar_ok && HuntWant(g_rh[h]))) { g_rh[h].on = false; continue; }   // v18.82 ซ้อนไม้ได้
       double p = ND(HuntStopPx(g_rh[h], s)), sl = ND(HuntSLPx(g_rh[h], s)), tp = 0.0;
       if(!HuntStopValid(s, p, sl, bid, ask, stops)) continue;
       if(g_rh[h].on && !HuntNeedMove(g_rh[h], s, p, sl, tp, msc)) continue;
@@ -2367,8 +2343,8 @@ string ReplayStats() {
    s += StringFormat("\n      ชุดล่าที่มีไม้ %d ชุด (สุทธิ ≥ 0: %d = %.0f%%) | ไม้ต่อชุด เฉลี่ย %.1f สูงสุด %d | เสียติดกันสูงสุด %d ไม้ | ชุดแย่สุด $%+.2f%s",
                      hc, hrec, (hc > 0 ? 100.0 * hrec / hc : 0.0), (hc > 0 ? (double)n / hc : 0.0), hmax, max_streak, hworst,
                      ((InpHuntMaxLoss_Pts > 0.0 || InpHuntMaxLosses > 0) ? StringFormat(" | หยุดชุด %d ครั้ง", g_rp_halts) : ""));
-   s += StringFormat("\n      ขั้นบันได: ไม้เสียต่อชุด เฉลี่ย %.1f สูงสุด %d | ขั้นสูงสุดที่วางไม้ต่อชุด เฉลี่ย Z %.1f สูงสุด Z %.1f | ไม้กำไร %d ไม้ เข้าที่ขั้นเฉลี่ย Z %.2f | SL ติดเพดาน %d ไม้ ชนะ %d สุทธิ $%+.2f | กันไม้ซ้อน %d ขั้น",
-                     (hc > 0 ? (double)lsum / hc : 0.0), lmax, (hc > 0 ? zsum / hc : 0.0), zmax, wz_n, (wz_n > 0 ? wz_sum / wz_n : 0.0), cp_n, cp_w, cp_usd, g_rp_stk_n);
+   s += StringFormat("\n      ขั้นบันได: ไม้เสียต่อชุด เฉลี่ย %.1f สูงสุด %d | ขั้นสูงสุดที่วางไม้ต่อชุด เฉลี่ย Z %.1f สูงสุด Z %.1f | ไม้กำไร %d ไม้ เข้าที่ขั้นเฉลี่ย Z %.2f | SL ติดเพดาน %d ไม้ ชนะ %d สุทธิ $%+.2f",
+                     (hc > 0 ? (double)lsum / hc : 0.0), lmax, (hc > 0 ? zsum / hc : 0.0), zmax, wz_n, (wz_n > 0 ? wz_sum / wz_n : 0.0), cp_n, cp_w, cp_usd);
    if(InpBoxOn || bxn > 0)
       s += StringFormat("\n   📦 กล่อง %d กล่อง (ไม่ถูกเกี่ยว %d | SL 2 ฝั่ง %d) | %d ไม้ ชนะ %.0f%% | $%+.2f | DD $%.2f || รวมล่า + กล่อง $%+.2f DD $%.2f",
                         g_rp_box_seq, g_rp_box_nf, g_rp_box_2sl, bxn, (bxn > 0 ? 100.0 * bxw / bxn : 0.0), bxu, bxdd, tot, tdd);
@@ -2779,7 +2755,6 @@ string HuntLine(int s) {
    if(g_h[s].halt) return st + StringFormat(" | ⛔ หยุดชุด: เสีย %d ไม้ / ขาดทุนสะสม %.0f จุด (รอจบชุด Z_reg ≤ %.1f)", g_h[s].losses, PriceToPts(MathMax(0.0, -g_h[s].net)), InpHuntEndZ);
    if(g_h[s].tk != 0)      st += StringFormat(" | 📌 Stop %s SL %s", DoubleToString(g_h[s].op, _Digits), DoubleToString(g_h[s].osl, _Digits));
    else if(!g_h[s].armed)  st += " | ⏳ ขั้นนี้เข้าไม้แล้ว รอขั้นถัดไป";
-   else if(g_hold[s])      st += " | ⏳ รอไม้เดิมปิด (ฝั่งนี้ถือไม้ล่าอยู่ → ยังไม่วาง Stop ขั้นนี้)";
    else                    st += " | รอวาง Stop " + DoubleToString(HuntStopPx(g_h[s], s), _Digits) + " (ติดสเปรด / เวลา / ใกล้ตลาดพัก / แท่งเล็ก / วินาทีท้ายแท่ง / ราคาเลยจุด Stop)";
    return st;
 }
@@ -2834,11 +2809,11 @@ void UpdateDashboard(int ts, datetime now) {
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    int pc[];
    CountPositions(pc);
-   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.81 (Z2.5) — REG (Z_reg, Magic %I64d) — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไป ± %.0f (เพดาน %s) | ถือไม้ล่าอยู่ = ไม่วางขั้นใหม่ | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | ไม้ขยายเวลา: กำไร > %.0f → +%d นาที (ต่อไปกำไรต้องเพิ่ม) สูงสุด %d ครั้ง, โล่ +%.0f ต่อครั้ง, ออกเมื่อ Z กลับ %.1f, งดล่า + กล่อง | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
+   string msg = StringFormat("=== 📊 7-Lines Counter EA v18.82 (Z2.5) — REG (Z_reg, Magic %I64d) — Stop ขั้นบันได Z (เริ่ม Z ≥ %.1f ทุก %.1f Z ห่างขั้น ≥ %.0f | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | จบ Z ≤ %.1f | Stop ห่างยอดในขั้น %.0f | SL ขั้นถัดไปพอดี (เพดาน %s) | ซ้อนไม้ได้ | กล่องอายุ %d นาที | Lot %.2f | ตัดจบ: ถือครบ %d นาที / ก่อนตลาดพัก %d วิ | ไม้ขยายเวลา: กำไร > %.0f → +%d นาที (ต่อไปกำไรต้องเพิ่ม) สูงสุด %d ครั้ง, โล่ +%.0f ต่อครั้ง, ออกเมื่อ Z กลับ %.1f, งดล่า + กล่อง | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
                              InpMagic,
                              InpHuntStartZ, InpRungStep_Z, InpRungMinGap_Pts,
                              InpMinBarRange_Pts, InpNoStopBarEnd_Sec,
-                             InpHuntEndZ, InpStopDist_Pts, InpSLBuffer_Pts, (InpMaxRisk_Pts > 0.0 ? DoubleToString(InpMaxRisk_Pts, 0) : "ไม่จำกัด"), NormalizeLot(InpLot),
+                             InpHuntEndZ, InpStopDist_Pts, (InpMaxRisk_Pts > 0.0 ? DoubleToString(InpMaxRisk_Pts, 0) : "ไม่จำกัด"), InpBoxLife_Min, NormalizeLot(InpLot),
                              InpExitMinutes, InpExitBeforeBreak_Sec, InpExtMinProfit_Pts, InpExtMinutes, InpExtMax, InpExtShieldStep_Pts, InpExtExitZ,
                              (InpHuntMaxLosses > 0 ? IntegerToString(InpHuntMaxLosses) : "ไม่จำกัด"),
                              (InpHuntMaxLoss_Pts > 0.0 ? DoubleToString(InpHuntMaxLoss_Pts, 0) : "ไม่จำกัด"));
@@ -2856,7 +2831,8 @@ void UpdateDashboard(int ts, datetime now) {
    msg += BoxLine();
    msg += StringFormat("ไม้ที่ถือ : SELL %d / BUY %d | สเปรด %.0f / %.0f จุด%s\n", pc[0], pc[1], PriceToPts(ask - bid), InpMaxSpread_Pts,
                        (g_spread_blk ? " ⛔ สเปรดกว้าง: ลบ Stop ชั่วคราว (ยอดยังจดต่อ)" : ""));
-   if(InpShowH1Band) msg += StringFormat("แถบ H1 (|Z| ≥ %.1f, %d วัน, บีบเป็นแท่ง M15) : %d แถบ | แท่งนี้ %s\n", InpH1BandZ, InpH1BandDays, g_h1b_n, (g_h1b_now == "" ? "รอข้อมูล H1" : g_h1b_now));
+   if(InpShowH1Band) msg += StringFormat("แถบ H1 (|Z| ≥ %.1f, %d วัน, บีบเป็นแท่ง %s) : %d แถบ | แท่งนี้ %s\n", InpH1BandZ, InpH1BandDays,
+                                         StringSubstr(EnumToString(PeriodSeconds(InpZ_Timeframe) <= 3600 ? InpZ_Timeframe : PERIOD_M15), 7), g_h1b_n, (g_h1b_now == "" ? "รอข้อมูล H1" : g_h1b_now));
    msg += "เวลาตลาด : " + TimeStateText(ts, now);
    datetime be = BreakCloseAt(now);
    if(be > now) msg += StringFormat(" | ตลาดพักถัดไป %s (อีก %s) → ตัดจบไม้ + ไม่มี Stop ตั้งแต่ %d วิก่อนพัก", TimeToString(be, TIME_DATE|TIME_MINUTES),
@@ -2877,9 +2853,9 @@ int OnInit() {
    if(InpMidLineBars < 1 || InpMidLineBars > 5000) { Print("❌ InpMidLineBars ต้องอยู่ระหว่าง 1-5000"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpReplayDays < 1 || InpReplayDays > 180) { Print("❌ InpReplayDays ต้องอยู่ระหว่าง 1-180"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpH1BandDays < 1 || InpH1BandDays > 120 || InpH1BandZ <= 0.0) { Print("❌ แถบ H1: ย้อนหลัง 1-120 วัน, เกณฑ์ Z > 0"); return(INIT_PARAMETERS_INCORRECT); }
-   if(InpHuntStartZ <= 0.0 || InpHuntEndZ >= InpHuntStartZ || InpRungStep_Z <= 0.0 || InpRungMinGap_Pts < 0.0 || InpStopDist_Pts <= 0.0 || InpSLBuffer_Pts < 0.0 || InpLot <= 0.0 ||
+   if(InpHuntStartZ <= 0.0 || InpHuntEndZ >= InpHuntStartZ || InpRungStep_Z <= 0.0 || InpRungMinGap_Pts < 0.0 || InpStopDist_Pts <= 0.0 || InpLot <= 0.0 ||
       InpStopModStep_Pts < 0.0 || InpStopModSec < 0 || InpHuntMaxLosses < 0) {
-      Print("❌ ต้องเป็น: เริ่มล่า Z > 0, จบชุด Z < เริ่มล่า Z, ขั้น Z > 0, ห่างขั้นขั้นต่ำ ≥ 0, ระยะ Stop > 0, กันชน SL ≥ 0, Lot > 0, ระยะ / เวลาขยับ Stop ≥ 0, หยุดชุดเมื่อเสียครบ ≥ 0 ไม้");
+      Print("❌ ต้องเป็น: เริ่มล่า Z > 0, จบชุด Z < เริ่มล่า Z, ขั้น Z > 0, ห่างขั้นขั้นต่ำ ≥ 0, ระยะ Stop > 0, Lot > 0, ระยะ / เวลาขยับ Stop ≥ 0, หยุดชุดเมื่อเสียครบ ≥ 0 ไม้");
       return(INIT_PARAMETERS_INCORRECT);
    }
    if(InpMaxRisk_Pts < 0.0 || (InpMaxRisk_Pts > 0.0 && InpMaxRisk_Pts < 100.0) || InpMinBarRange_Pts < 0.0 || InpNoStopBarEnd_Sec < 0) {
@@ -2894,7 +2870,7 @@ int OnInit() {
       Print("❌ ไม้ขยายเวลา: สูงสุด 0-10 ครั้ง, ขยายครั้งละ ≥ 1 นาที, กำไรขั้นต่ำ / ระยะโล่ / Z ออก ≥ 0");
       return(INIT_PARAMETERS_INCORRECT);
    }
-   if(InpBoxDist_Pts <= 0.0) { Print("❌ กล่อง 2 ฝั่ง: ระยะ Stop จากจุดกลาง > 0 จุด"); return(INIT_PARAMETERS_INCORRECT); }
+   if(InpBoxDist_Pts <= 0.0 || InpBoxLife_Min < 1) { Print("❌ กล่อง 2 ฝั่ง: ระยะ Stop จากจุดกลาง > 0 จุด, อายุกล่อง ≥ 1 นาที"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpHuntMaxLoss_Pts < 0.0 ||
       InpMaxSpread_Pts <= 0.0 || InpSigmaFloorMult < 0.0 || InpNoTradeAfterOpen_Min < 0 || InpNoTradeBeforeClose_Min < 0 || InpCloseBeforeClose_Min < 0) {
       Print("❌ หยุดชุดเมื่อขาดทุนสะสม / สเปรด / พื้นตัวหาร / เวลาห้ามเข้าก่อน-หลังตลาด ไม่ถูกต้อง");
@@ -2914,7 +2890,6 @@ int OnInit() {
    if(!g_session_ok) Print("⚠️ อ่านเวลา Session ของ Symbol ไม่ได้ — ปิดการกรองเวลาตลาด");
    if(StringFind(_Symbol, "XAU") < 0) PrintFormat("⚠️ EA ออกแบบสำหรับ XAUUSD แต่กำลังรันบน %s", _Symbol);
    g_zc.ok = false; g_zbar_time = 0; g_z_ready = false; g_z_valid = false; g_blk_valid = false;
-   g_hold[0] = false; g_hold[1] = false;
    g_spread_blk = false; g_ext_pause = false; g_del_retry = 0; g_last_tick_msc = 0; g_tick_local = 0; g_heavy_ms = 0;
    g_hunt_seq = 0;
    HuntRestore();
