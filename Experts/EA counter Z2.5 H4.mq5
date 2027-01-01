@@ -1,6 +1,6 @@
 ﻿//+------------------------------------------------------------------+
 //|                                       EA counter Z2.5 H4.mq5     |
-//|      Z Counter Stop EA for XAUUSD (H4 v1.09, Z2.5, REG only)     |
+//|      Z Counter Stop EA for XAUUSD (H4 v1.10, Z2.5, REG only)     |
 //+------------------------------------------------------------------+
 //
 // 🎯 นิยามระบบ (EA counter Z2.5 H4 = คัดลอกจาก EA counter Z2.5 v18.95 แล้วเปลี่ยนไปเล่น H4)
@@ -17,6 +17,9 @@
 //
 // 🎯 ชุดล่า 2 ระบบ × 2 ฝั่ง (บน = SELL ที่ยอดเขา / ล่าง = BUY ที่ก้นเหว) ทำงานพร้อมกัน → Stop รอได้สูงสุด 4 ใบ
 //    H4: เริ่มชุด Z_reg (H4) ≥ 2.5 / จบ ≤ 2.0 | Magic InpMagic | คอมเมนต์ "R-"
+//    v1.10 H4 ต้องเป็นยอดของครึ่งวัน: วาง Stop ได้เฉพาะเมื่อยอดของรอบ (Bid) ห่างจากราคาสูงสุด (SELL) / ต่ำสุด (BUY) ใน 12 ชม. ที่ผ่านมา
+//          ไม่เกินระยะ Stop (1,000) | 12 ชม. = เวลาตลาดเปิด (แท่ง M1 720 แท่ง + ราคาสด) | ไม่ผ่าน = ชุดยังทำงานแต่ไม่วาง Stop (รอทำยอดใหม่)
+//          เช็คทุกครั้งที่จะวาง Stop (เริ่มชุด + ไล่รอบใหม่หลังไม้ปิด) | H1 / กล่อง ไม่กรอง
 //    H1: เริ่มชุด Z_reg (H1) ≥ 2.8 / จบ ≤ 2.0 | Magic InpMagic2 | คอมเมนต์ "H1-"
 //    v1.08 H1 ล่าตามเทรนด์ H4: จุด REG (H4) ของ 3 แท่งปิดล่าสุด A → B → C ลงทุกขั้น ≥ 1,000 = ขาลง → เริ่มชุดได้เฉพาะ SELL (Z H1 ≥ +2.8)
 //          ขึ้นทุกขั้น ≥ 1,000 = ขาขึ้น → เฉพาะ BUY (Z H1 ≤ −2.8) | อื่นๆ = Sideway → 2 ฝั่ง | คิดใหม่ทุกครั้งที่แท่ง H4 ปิด (คงที่ทั้งแท่ง)
@@ -74,8 +77,8 @@
 // ⏱️ ความถี่: ทุก tick = Z สด / ยอด / จัดการกำไร / ซิงก์ Stop | ทุก 200 ms (Timer) = เหมือนกัน + ปิดสัปดาห์ | ทุก 1 วินาที = แสดงผล + Tick Replay
 //
 #property copyright   "Commander's Quant System"
-#property version     "1.09"
-#property description "EA counter Z2.5 H4: ชุดล่า Z_reg H4 (≥ 2.5) + H1 (≥ 2.8, เฉพาะฝั่งตามเทรนด์ H4 จากจุด REG 3 แท่งปิด) วาง Stop สวนกลับไล่ยอดห่าง 1,000 จุด, SL = Z สูงสุดในแท่ง + 0.1, โล่ขั้นบันได +1,000 ทุกกำไร 10,000, ตัดเมื่อเสียกำไร > 80% (เช็คทุกแท่งปิด), เป้า = max(20,000, ขาดทุนสุทธิวันนี้) ถึงแล้วล็อก + ไล่จี้ 1 SD, กล่อง ±1,000 ตรึงจุดอ้างอิง กลับฝั่งเมื่อชน SL จนไม้กล่องได้โล่ (เปิดจาก SL ข้ามแท่ง / ตัดเสียกำไร / ชนโล่ขั้นแรก), แตะเส้น Z ไล่จี้ 1 SD"
+#property version     "1.10"
+#property description "EA counter Z2.5 H4: ชุดล่า Z_reg H4 (≥ 2.5, ยอดต้องใกล้ยอดครึ่งวัน) + H1 (≥ 2.8, เฉพาะฝั่งตามเทรนด์ H4 จากจุด REG 3 แท่งปิด) วาง Stop สวนกลับไล่ยอดห่าง 1,000 จุด, SL = Z สูงสุดในแท่ง + 0.1, โล่ขั้นบันได +1,000 ทุกกำไร 10,000, ตัดเมื่อเสียกำไร > 80% (เช็คทุกแท่งปิด), เป้า = max(20,000, ขาดทุนสุทธิวันนี้) ถึงแล้วล็อก + ไล่จี้ 1 SD, กล่อง ±1,000 ตรึงจุดอ้างอิง กลับฝั่งเมื่อชน SL จนไม้กล่องได้โล่ (เปิดจาก SL ข้ามแท่ง / ตัดเสียกำไร / ชนโล่ขั้นแรก), แตะเส้น Z ไล่จี้ 1 SD"
 
 #include <Trade\Trade.mqh>
 
@@ -100,6 +103,7 @@ input double          InpSL_ZAdd           = 0.10;       // v18.86 SL หลั�
 input double          InpMaxRisk_Pts       = 10000.0;    // เพดาน SL (> 0): SL ห่างราคาเข้าไม่เกินกี่จุด + เป็น SL สำรองของ Stop ที่รอ (Stop ± ค่านี้)
 input double          InpMinBarRange_Pts   = 3000.0;     // วาง Stop ได้เมื่อแท่ง (TF ของ Z) ที่กำลังวิ่งกว้าง High − Low ≥ กี่จุด (0 = ไม่กรอง)
 input double          InpStopDist_Pts      = 1000.0;     // v18.86 Stop ห่างจากยอด (ตั้งแต่เริ่มไล่) กี่จุด
+input int             InpTopHours          = 12;         // v1.10 ชุดล่า H4: ยอดของรอบต้องห่างยอดสูงสุด (SELL) / ต่ำสุด (BUY) ในกี่ ชม. ที่ผ่านมา (เวลาตลาดเปิด, แท่ง M1) ไม่เกินระยะ Stop (0 = ไม่กรอง)
 input ENUM_LOT_MODE    InpLotMode           = LOTMODE_SINGLE; // v18.91 โหมด Lot: หลัก = InpLot ปิดทั้งไม้ที่เส้น Z / ปิดครึ่ง = 2 × InpLot ปิดครึ่ง + โล่ + TP2
 input double          InpLot               = 0.01;       // Lot หลัก (โหมดปิดครึ่งใช้ 2 เท่า = 0.02 → ปิดครึ่งได้เท่า Lot หลัก)
 input int             InpNoStopBarEnd_Sec  = 2;          // งดวาง Stop ช่วงกี่วินาทีสุดท้ายของแท่ง (TF ของ Z) (0 = ไม่งด)
@@ -244,6 +248,7 @@ struct Hunt {
    bool     halt;         // เสียครบ InpHuntMaxLosses ไม้ / ขาดทุนสะสมถึง InpHuntMaxLoss_Pts → หยุดวาง Stop จนจบชุด
    double   spx;          // Bid ตอนเริ่มชุด (v18.71 CSV)
    int      trd;          // v1.08 เทรนด์ H4 ตอนเริ่มชุด (ชุด H1 เริ่มได้เฉพาะฝั่งตามเทรนด์)
+   double   eb;           // v1.10 ยอดของรอบนี้ที่ราคา Bid (Sell: สูงสุด / Buy: ต่ำสุด) → เทียบยอดครึ่งวัน
 };
 
 CTrade    trade;
@@ -630,7 +635,7 @@ string HName(int h)       { return TFName(ZTF(HK(h))) + " " + SideTxt(HS(h)); }
 
 void HuntClear(Hunt &H) {
    H.active = false; H.armed = false; H.id = 0; H.fills = 0; H.losses = 0; H.start = 0;
-   H.e = 0.0; H.pos = 0; H.pmiss = 0; H.ri = -1;
+   H.e = 0.0; H.eb = 0.0; H.pos = 0; H.pmiss = 0; H.ri = -1;
    H.top = 0.0;
    H.spx = 0.0;
    H.tk = 0; H.gone = 0; H.on = false; H.op = 0.0; H.osl = 0.0; H.otp = 0.0; H.next_mod = 0; H.next_try = 0;
@@ -693,12 +698,13 @@ void HuntUpdate(Hunt &H, int k, int side, double zr, double bid, double ask, dat
       if(zd < HStartZ(k)) return;
       if(k == 1 && !TrendAllows(trd, side)) return;   // v1.08 ชุดล่า H1 เริ่มได้เฉพาะฝั่งตามเทรนด์ H4 (ชุดที่ทำงานอยู่ไม่กรอง)
       H.active = true; H.armed = true; H.id = ++seq; H.fills = 0; H.losses = 0; H.start = t;
-      H.e = pe; H.net = 0.0; H.halt = false; H.top = bid; H.pos = 0; H.pmiss = 0; H.ri = -1;
+      H.e = pe; H.eb = bid; H.net = 0.0; H.halt = false; H.top = bid; H.pos = 0; H.pmiss = 0; H.ri = -1;
       H.spx = bid; H.trd = trd;
       return;
    }
    if(zd <= HEndZ(k)) { HuntEnd(H); return; }
    if(g * pe > g * H.e) H.e = pe;
+   if(g * bid > g * H.eb) H.eb = bid;   // v1.10
    if(g * bid > g * H.top) H.top = bid;
 }
 
@@ -710,11 +716,41 @@ void HuntFilled(Hunt &H, ulong pos) {
 // v18.86 ไม้ของชุดปิดแล้ว → ไล่ Stop รอบใหม่จากราคาตอนนี้
 void HuntRearm(Hunt &H, int side, double bid, double ask) {
    H.pos = 0; H.pmiss = 0; H.ri = -1;
-   if(H.active) { H.armed = true; H.e = (side == 0) ? bid : ask; }
+   if(H.active) { H.armed = true; H.e = (side == 0) ? bid : ask; H.eb = bid; }
 }
 
 // ฝั่งนี้ต้องมี Stop ไหม (ไม่รวมตัวกรองเวลา / สเปรด)
 bool HuntWant(const Hunt &H) { return H.active && H.armed && !H.halt; }
+
+// v1.10 ยอดของรอบ (Bid) ใกล้ยอดครึ่งวันไหม: SELL ≥ สูงสุด − InpStopDist_Pts / BUY ≤ ต่ำสุด + InpStopDist_Pts (ข้อมูลไม่พร้อม / ปิดตัวกรอง = ผ่าน)
+bool TopNear(int side, double eb, bool ok, double hi, double lo) {
+   if(!ok || InpTopHours <= 0) return true;
+   double d = PtsToPrice(InpStopDist_Pts);
+   return (side == 0) ? (eb >= hi - d - _Point * 0.5) : (eb <= lo + d + _Point * 0.5);
+}
+// EA จริง: สูงสุด / ต่ำสุดของแท่ง M1 ที่ปิดแล้วในหน้าต่าง (คิดใหม่ทุกแท่ง M1 ใหม่)
+double   g_tw_hi = 0.0, g_tw_lo = 0.0;
+datetime g_tw_bar = 0;
+bool     g_tw_ok  = false;
+void TopWinLive() {
+   if(InpTopHours <= 0) { g_tw_ok = false; return; }
+   datetime t0 = iTime(_Symbol, PERIOD_M1, 0);
+   if(t0 == 0 || t0 == g_tw_bar) return;
+   double h[], l[];
+   int n = InpTopHours * 60 - 1;
+   if(CopyHigh(_Symbol, PERIOD_M1, 1, n, h) < 1 || CopyLow(_Symbol, PERIOD_M1, 1, n, l) < 1) return;   // ยังไม่พร้อม → ลองใหม่รอบหน้า
+   g_tw_hi = h[ArrayMaximum(h)]; g_tw_lo = l[ArrayMinimum(l)]; g_tw_bar = t0; g_tw_ok = true;
+}
+// หน้าต่างครบ = แท่ง M1 ที่ปิดแล้ว + แท่ง M1 ปัจจุบัน + ราคาสด
+bool TopHiLoLive(double bid, double &hi, double &lo) {
+   hi = 0.0; lo = 0.0;
+   if(!g_tw_ok || bid <= 0.0) return false;
+   double h0 = iHigh(_Symbol, PERIOD_M1, 0), l0 = iLow(_Symbol, PERIOD_M1, 0);
+   hi = MathMax(g_tw_hi, MathMax(h0, bid));
+   lo = MathMin(g_tw_lo, bid);
+   if(l0 > 0.0) lo = MathMin(lo, l0);
+   return true;
+}
 
 
 
@@ -1186,6 +1222,7 @@ bool ShieldPausedLive() {
 
 void HuntLiveSync(datetime now, int ts, long now_msc, double bid, double ask) {
    TrendLive();   // v1.08 เทรนด์ H4 (กรองการเริ่มชุดล่า H1)
+   TopWinLive();  // v1.10 ยอดครึ่งวัน (กรองการวาง Stop ชุดล่า H4)
    BoxLiveSync(now, ts, now_msc, bid, ask);   // v1.03 กล่อง 2 ฝั่ง (ก่อนชุดล่า)
    if(!g_zv[0].valid && !g_zv[1].valid) return;
    bool pause = g_box.active || ShieldPausedLive();   // v1.03 + วงจรกล่องทำงาน   // มีไม้โล่แล้ว / ไล่จี้ / ปิดครึ่ง → จบทุกชุด + ไม่วาง Stop (ใบที่รอถูกลบในลูปด้านล่าง)
@@ -1205,9 +1242,12 @@ void HuntLiveSync(datetime now, int ts, long now_msc, double bid, double ask) {
    }
    bool base = !pause && (ts == TS_OPEN) && !NearBreak(now) && TradeAllowed() && !SpreadBlocked(g_spread_blk, bid, ask);
    bool want[4], seen[4];
-   for(int h = 0; h < 4; h++) {   // v18.82 ซ้อนไม้ได้ | v1.01 แท่งกรอง / วินาทีท้ายแท่ง ตาม TF ของระบบ
+   double twh, twl;
+   bool   twok = TopHiLoLive(bid, twh, twl);   // v1.10
+   for(int h = 0; h < 4; h++) {   // v18.82 ซ้อนไม้ได้ | v1.01 แท่งกรอง / วินาทีท้ายแท่ง ตาม TF ของระบบ | v1.10 H4 ยอดต้องใกล้ยอดครึ่งวัน
       int k = HK(h);
-      want[h] = base && g_zv[k].valid && BarRangeOK(g_zv[k].hi, g_zv[k].lo) && !NearBarEnd(now, k) && HuntWant(g_h[h]);
+      want[h] = base && g_zv[k].valid && BarRangeOK(g_zv[k].hi, g_zv[k].lo) && !NearBarEnd(now, k) && HuntWant(g_h[h])
+                && (k != 0 || TopNear(HS(h), g_h[h].eb, twok, twh, twl));
       seen[h] = false;
    }
    for(int i = OrdersTotal() - 1; i >= 0; i--) {
@@ -2302,6 +2342,10 @@ int        g_rp_bx_trig[3], g_rp_bx_cyc[3], g_rp_bx_busy[3], g_rp_bx_xp[3];   //
 int        g_rp_bx_flip[3], g_rp_bx_fmax[3], g_rp_bx_prot[3], g_rp_bx_nf[3], g_rp_bx_oth[3];   // v1.07 กลับฝั่ง (รวม / สูงสุด) / จบ: ได้โล่ (ยกเลิก) / ไม่ถูกเกี่ยว / อื่น
 double     g_rp_bx_ctm[3];           // v1.07 นาทีรวมกว่าไม้กล่องจะได้โล่ (ยกเลิกกล่อง)
 int        g_rp_trend = TR_NA;       // v1.08 เทรนด์ H4 ของแท่ง H4 ที่กำลังเล่น (จาก 3 แท่งปิดก่อนหน้า)
+double     g_rp_tw_mh[], g_rp_tw_ml[];   // v1.10 สูงสุด / ต่ำสุด (Bid) ของนาทีที่ปิดแล้ว (วง InpTopHours × 60 − 1 นาทีที่มี tick)
+int        g_rp_tw_n = 0, g_rp_tw_i = 0; // จำนวนในวง / ตำแหน่งถัดไป
+long       g_rp_tw_min = -1;            // นาทีปัจจุบัน (เวลา / 60, −1 = ยังไม่มี)
+double     g_rp_tw_ch = 0.0, g_rp_tw_cl = 0.0, g_rp_tw_hi = 0.0, g_rp_tw_lo = 0.0;   // นาทีปัจจุบัน / ของนาทีในวง
 bool       g_rp_spread_blk = false;
 int        g_rp_csv_rows  = -1;
 double     g_rp_bid = 0.0, g_rp_ask = 0.0;
@@ -2365,6 +2409,8 @@ void ReplayReset() {
    g_rp_csv_rows = -1;
    g_rp_bid = 0.0; g_rp_ask = 0.0;
    g_rp_trend = TR_NA;   // v1.08
+   ArrayResize(g_rp_tw_mh, 0); ArrayResize(g_rp_tw_ml, 0); g_rp_tw_n = 0; g_rp_tw_i = 0; g_rp_tw_min = -1;   // v1.10
+   g_rp_tw_ch = 0.0; g_rp_tw_cl = 0.0; g_rp_tw_hi = 0.0; g_rp_tw_lo = 0.0;
    g_rp_dl_day = 0; g_rp_dl_pts = 0.0;
    g_rp_h1_bar = 0; g_rp_h1_ok = false; ArrayResize(g_rp_h1c, 0);
    g_rp_msc = 0; g_rp_have = false; g_rp_init = false; g_rp_caught = false;
@@ -2386,6 +2432,30 @@ bool ReplayLoadRates() { return ReplayLoadRatesTF(0) && ReplayLoadRatesTF(1); }
 
 
 // เข้าแท่งใหม่ (TF q): แคช Z ของแท่ง
+// v1.10 Replay: สูงสุด / ต่ำสุด (Bid) รายนาทีจาก tick → หน้าต่างยอดครึ่งวัน (เหมือนแท่ง M1 ของ EA จริง)
+void ReplayTopTick(datetime t, double bid) {
+   int cap = InpTopHours * 60 - 1;
+   if(cap < 1) return;
+   long mn = (long)t / 60;
+   if(mn == g_rp_tw_min) { if(bid > g_rp_tw_ch) g_rp_tw_ch = bid; if(bid < g_rp_tw_cl) g_rp_tw_cl = bid; return; }
+   if(g_rp_tw_min >= 0) {   // นาทีก่อนปิด → ใส่วง แล้วคิดสูงสุด / ต่ำสุดของวงใหม่
+      if(ArraySize(g_rp_tw_mh) != cap) { ArrayResize(g_rp_tw_mh, cap); ArrayResize(g_rp_tw_ml, cap); g_rp_tw_n = 0; g_rp_tw_i = 0; }
+      g_rp_tw_mh[g_rp_tw_i] = g_rp_tw_ch; g_rp_tw_ml[g_rp_tw_i] = g_rp_tw_cl;
+      g_rp_tw_i = (g_rp_tw_i + 1) % cap;
+      if(g_rp_tw_n < cap) g_rp_tw_n++;
+      g_rp_tw_hi = g_rp_tw_mh[0]; g_rp_tw_lo = g_rp_tw_ml[0];
+      for(int k = 1; k < g_rp_tw_n; k++) { if(g_rp_tw_mh[k] > g_rp_tw_hi) g_rp_tw_hi = g_rp_tw_mh[k]; if(g_rp_tw_ml[k] < g_rp_tw_lo) g_rp_tw_lo = g_rp_tw_ml[k]; }
+   }
+   g_rp_tw_min = mn; g_rp_tw_ch = bid; g_rp_tw_cl = bid;
+}
+bool ReplayTopHiLo(double &hi, double &lo) {
+   hi = 0.0; lo = 0.0;
+   if(g_rp_tw_min < 0) return false;
+   hi = g_rp_tw_ch; lo = g_rp_tw_cl;
+   if(g_rp_tw_n > 0) { hi = MathMax(hi, g_rp_tw_hi); lo = MathMin(lo, g_rp_tw_lo); }
+   return true;
+}
+
 void ReplayEnterBar(int q, const MqlRates &rr[], int b) {
    g_rp_b[q] = b;
    if(rr[b].time == g_rp_bar_t[q]) return;
@@ -2771,6 +2841,7 @@ void ReplayTick(const MqlTick &tk) {
    long     msc = (long)tk.time_msc;
    datetime t   = (datetime)(msc / 1000);
    ReplayTimeEvents(msc);                 // A) ปิดก่อนตลาดพัก / ปิดสุดสัปดาห์ (ราคาของ tick ก่อนหน้า)
+   ReplayTopTick(t, bid);                 // v1.10 หน้าต่างยอดครึ่งวัน
    if(!ReplayBarFor(0, g_rr, t)) return;  // B) แคช Z ของแท่ง H4 / H1 ของ tick นี้
    bool b1 = ReplayBarFor(1, g_rr1, t);
    for(int q = 0; q < 2; q++) {
@@ -2789,6 +2860,8 @@ void ReplayTick(const MqlTick &tk) {
    double stops   = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
    ReplayBoxTick(msc, t, bid, ask, stops);   // E) v1.03 กล่อง 2 ฝั่ง
    bool   pause   = ReplayShieldOpen() || g_rb.active;   // มีไม้โล่แล้ว / ไล่จี้ / ปิดครึ่ง / v1.03 วงจรกล่องทำงาน → ลบ Stop + จบชุดล่าทุกชุด (ทั้ง 2 ระบบ)
+   double twh, twl;
+   bool   twok = ReplayTopHiLo(twh, twl);   // v1.10
    for(int h = 0; h < 4; h++) {   // 2 ระบบ × 2 ฝั่ง ทำงานอิสระ
       int s = HS(h), q = HK(h);
       if(pause) { g_rh[h].on = false; if(g_rh[h].active) HuntEnd(g_rh[h]); continue; }
@@ -2802,7 +2875,8 @@ void ReplayTick(const MqlTick &tk) {
       bool allowed = base && (q == 0 || b1) && !NearBarEnd(t, q);
       bool bar_ok  = BarRangeOK(g_rp_bhi[q], g_rp_blo[q]);
       if(allowed && !bar_ok && HuntWant(g_rh[h]) && g_rp_blk_bar[q] != g_rp_bar_t[q]) { g_rp_blk_bar[q] = g_rp_bar_t[q]; g_rp_blk_n[q]++; }
-      if(!(allowed && bar_ok && HuntWant(g_rh[h]))) { g_rh[h].on = false; continue; }   // v18.82 ซ้อนไม้ได้
+      bool top_ok  = (q != 0) || TopNear(s, g_rh[h].eb, twok, twh, twl);   // v1.10 H4 ยอดต้องใกล้ยอดครึ่งวัน
+      if(!(allowed && bar_ok && top_ok && HuntWant(g_rh[h]))) { g_rh[h].on = false; continue; }   // v18.82 ซ้อนไม้ได้
       double p = ND(HuntStopPx(g_rh[h], s)), sl = ND(HuntSLPx(g_rh[h], s)), tp = 0.0;   // SL สำรอง (เพดาน)
       if(!HuntStopValid(s, p, sl, bid, ask, stops)) continue;
       if(g_rh[h].on && !HuntNeedMove(g_rh[h], s, p, sl, tp, msc)) continue;
@@ -3461,6 +3535,8 @@ void LayoutLabels() {
 // บรรทัดสถานะชุดล่า h (ระบบ × 2 + ฝั่ง) บน Dashboard
 string HuntLine(int h) {
    int    s    = HS(h), q = HK(h);
+   double twh = 0.0, twl = 0.0;
+   bool   twok = (q == 0) && TopHiLoLive(SymbolInfoDouble(_Symbol, SYMBOL_BID), twh, twl);   // v1.10 ยอดครึ่งวัน (H4)
    string side = TFName(ZTF(q)) + ((s == 0) ? " ↑ SELL (ยอดเขา)" : " ↓ BUY (ก้นเหว)");
    if(!g_h[h].active && q == 1 && !TrendAllows(g_trend, s)) return StringFormat("%s : งด (สวนเทรนด์ H4 %s)", side, TrendTxt(g_trend));   // v1.08
    if(!g_h[h].active) return StringFormat("%s : รอ Z_reg %s %s%.1f", side, TFName(ZTF(q)), (s == 0 ? "≥ +" : "≤ −"), HStartZ(q));
@@ -3471,6 +3547,10 @@ string HuntLine(int h) {
    if(g_h[h].halt) return st + StringFormat(" | ⛔ หยุดชุด: เสีย %d ไม้ / ขาดทุนสะสม %.0f จุด (รอจบชุด Z_reg ≤ %.1f)", g_h[h].losses, PriceToPts(MathMax(0.0, -g_h[h].net)), HEndZ(q));
    if(g_h[h].tk != 0)      st += StringFormat(" | 📌 Stop %s SL สำรอง %s", DoubleToString(g_h[h].op, _Digits), DoubleToString(g_h[h].osl, _Digits));
    else if(!g_h[h].armed)  st += StringFormat(" | ⏳ ถือไม้ #%I64u ของชุดนี้ → ไล่ Stop รอบใหม่เมื่อไม้ปิด", g_h[h].pos);
+   else if(q == 0 && !TopNear(s, g_h[h].eb, twok, twh, twl))   // v1.10
+                           st += StringFormat(" | ⏳ รอทำยอดใหม่ %d ชม.: ยอดรอบนี้ %s ต้อง %s %s (%s %s %s %.0f)", InpTopHours, DoubleToString(g_h[h].eb, _Digits), (s == 0 ? "≥" : "≤"),
+                                             DoubleToString(s == 0 ? twh - PtsToPrice(InpStopDist_Pts) : twl + PtsToPrice(InpStopDist_Pts), _Digits),
+                                             (s == 0 ? "สูงสุด" : "ต่ำสุด"), DoubleToString(s == 0 ? twh : twl, _Digits), (s == 0 ? "−" : "+"), InpStopDist_Pts);
    else                    st += " | รอวาง Stop " + DoubleToString(HuntStopPx(g_h[h], s), _Digits) + " (ติดสเปรด / เวลา / ใกล้ตลาดพัก / แท่งเล็ก / วินาทีท้ายแท่ง / ราคาเลยจุด Stop)";
    return st;
 }
@@ -3521,7 +3601,7 @@ void UpdateDashboard(int ts, datetime now) {
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    int pc[];
    CountPositions(pc);
-   string msg = StringFormat("=== 📊 7-Lines Counter EA H4 v1.09 (Z2.5) — REG (Z_reg) — ชุดล่า H4 (Magic %I64d: เริ่ม Z ≥ %.1f / จบ ≤ %.1f) + %s (Magic %I64d: เริ่ม Z ≥ %.1f / จบ ≤ %.1f, เฉพาะฝั่งตามเทรนด์ H4) | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | Stop ห่างยอด %.0f | SL หลังเกี่ยว = Z สูงสุดในแท่ง + %.1f (SELL + สเปด, เพดาน %s) | ชุดละ 1 ไม้ ปิดแล้วไล่ใหม่ | โหมด %s | โล่ขั้นบันได: ทุกกำไร %.0f → SL ราคาเข้า +%.0f ต่อขั้น | %s | %s | แตะเส้น Z (Z %.1f) ตามโหมด | ปิดก่อนตลาดพัก: %s / ปิดทุกไม้ %d นาทีก่อนปิดสัปดาห์ | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
+   string msg = StringFormat("=== 📊 7-Lines Counter EA H4 v1.10 (Z2.5) — REG (Z_reg) — ชุดล่า H4 (Magic %I64d: เริ่ม Z ≥ %.1f / จบ ≤ %.1f, ยอดใกล้ยอดครึ่งวัน) + %s (Magic %I64d: เริ่ม Z ≥ %.1f / จบ ≤ %.1f, เฉพาะฝั่งตามเทรนด์ H4) | แท่ง ≥ %.0f | งด Stop %d วิท้ายแท่ง | Stop ห่างยอด %.0f | SL หลังเกี่ยว = Z สูงสุดในแท่ง + %.1f (SELL + สเปด, เพดาน %s) | ชุดละ 1 ไม้ ปิดแล้วไล่ใหม่ | โหมด %s | โล่ขั้นบันได: ทุกกำไร %.0f → SL ราคาเข้า +%.0f ต่อขั้น | %s | %s | แตะเส้น Z (Z %.1f) ตามโหมด | ปิดก่อนตลาดพัก: %s / ปิดทุกไม้ %d นาทีก่อนปิดสัปดาห์ | หยุดชุด: เสีย %s ไม้ / ขาดทุนสะสม %s) ===\n",
                              InpMagic, InpHuntStartZ, InpHuntEndZ, TFName(InpZ2_Timeframe), InpMagic2, InpHunt2StartZ, InpHunt2EndZ,
                              InpMinBarRange_Pts, InpNoStopBarEnd_Sec, InpStopDist_Pts, InpSL_ZAdd, (InpMaxRisk_Pts > 0.0 ? DoubleToString(InpMaxRisk_Pts, 0) : "ไม่จำกัด"), LotModeTxt(),
                              InpShieldTrig_Pts, InpShieldLock_Pts,
@@ -3573,6 +3653,7 @@ int OnInit() {
       Print("❌ v1.01 ชุดล่า H1: เริ่มล่า Z > 0, จบชุด Z < เริ่มล่า Z และ > Z ตัดจบ, Magic H1 ต้องไม่ซ้ำ Magic H4, v1.08 ขั้นต่ำเทรนด์ H4 ≥ 0");
       return(INIT_PARAMETERS_INCORRECT);
    }
+   if(InpTopHours < 0 || InpTopHours > 72) { Print("❌ v1.10 InpTopHours ต้องอยู่ระหว่าง 0-72"); return(INIT_PARAMETERS_INCORRECT); }
    if(InpMaxRisk_Pts < 100.0 || InpMinBarRange_Pts < 0.0 || InpNoStopBarEnd_Sec < 0) {
       Print("❌ เพดาน SL ต้อง ≥ 100 จุด (v18.86 ใช้เป็น SL สำรองของ Stop) | ขนาดแท่งขั้นต่ำ ≥ 0 | งด Stop ท้ายแท่ง ≥ 0 วินาที");
       return(INIT_PARAMETERS_INCORRECT);
@@ -3618,6 +3699,7 @@ int OnInit() {
    ArrayResize(g_zl_names, 0); ArrayResize(g_zl_times, 0); g_barz_bar = 0; g_lbl_ver = 0; g_lay_sig = ""; g_ml_bar = 0;
    g_last_comment = ""; g_live_z_text = ""; g_live_z_y = -1; g_last_status = "เริ่มทำงาน";
    g_trend = TR_NA; g_tr_bar = 0; g_tr_a = 0.0; g_tr_b = 0.0; g_tr_c = 0.0;   // v1.08
+   g_tw_bar = 0; g_tw_ok = false;   // v1.10
    ReplayReset();
    ObjectsDeleteAll(0, OBJ_PREFIX);
    EventSetMillisecondTimer(200);   // งานเทรดทุก 200 ms, งานแสดงผลทุก 1 วินาที
